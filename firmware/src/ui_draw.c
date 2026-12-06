@@ -743,18 +743,21 @@ UI_SMALL static void graph_big(void)
 
 
 /* ------------------------------------------------- fm1: SEQ > VARY --- */
-/* The page's picture (240 x 100):
+/* The page's picture, drawn from the top of the graph strip (240 x 124) and on into the footer's first row:
  *   top left    SPICE as five chilis: lit half by half with the amount, wiggling, flames over them when it is hot
- *   top middle  the two keys: F3 DICE, F#3 LOCK (DICE: two dice tumble across the pattern)
- *   top right   MUTATE as a double helix: it twists faster with the amount, more of its rungs turn green; a flash each
+ *   top right   MUTATE as a double helix: it twists faster with the amount, more of its rungs turn violet; a flash each
  *               pass it mutates
- *   below       the pattern as it will play (seq.c vary_build) over the stored one, scrolling under a fixed playhead:
- *               the stored notes dim, a note SPICE moved (an octave) red, one MUTATE moved green, joined to where it
- *               was; a skipped step a red x; the rest white; the width is the gate. Drum track: a row per sound, a
- *               hit's size its level. Steps past the loop's end are the next pass (CHANCE rolls again there). */
+ *   below       the pattern as it will play (seq.c vary_build), a scrolling NOTES roll: the black keys' bands, the C's
+ *               ruled and named, a line each beat, a brighter one each bar, the loop's start; notes as bars in the track's
+ *               colour with NOTES' marks (GHOST dim, SOFT hollow, ACC a white cap). What VARY changed: a note SPICE moved
+ *               (an octave) red, one MUTATE moved violet, an outline where it was and a line to it; a skipped step a red
+ *               x over its outline; the bar's length the gate. Steps past the loop's end are the next pass.
+ *   footer      (row 1, the step bars there are this roll's) the velocity lane: each step's bar as it plays, a tick at
+ *               its stored velocity, red between the two; an ACC's white cap
+ *   DICE        two dice tumble across the roll */
 static const int8_t VSIN[64] = {0, 6, 12, 19, 24, 30, 36, 41, 45, 49, 53, 56, 59, 61, 63, 64, 64, 64, 63, 61, 59, 56, 53, 49, 45, 41, 36, 30, 24, 19, 12, 6, 0, -6, -12, -19, -24, -30, -36, -41, -45, -49, -53, -56, -59, -61, -63, -64, -64, -64, -63, -61, -59, -56, -53, -49, -45, -41, -36, -30, -24, -19, -12, -6};
 #define VC_SPICE RGB(255, 52, 44)                 /* chili red: what SPICE changed */
-#define VC_MUT RGB(60, 230, 120)                   /* green: what MUTATE changed (unchanged: white, any track) */
+#define VC_MUT RGB(196, 92, 255)                   /* violet: what MUTATE changed (no track has it) */
 static const char *const CHILI[20] = {
     "......GG....", ".....GG.....", "....GG......", "...GGGGG....", "..GGGGGGG...", ".RRRRRRRR...", ".RHHRRRRRR..",
     ".RHRRRRRRR..", "..HRRRRRRR..", "..RRRRRRRRR.", "...RRRRRRRR.", "...RRRRRRRR.", "....RRRRRRR.", "....RRRRRRR.",
@@ -775,7 +778,7 @@ UI_SMALL static void vary_spice_meter(const track_t *t)
     uint32_t sp = (uint32_t)t->p[P_SPICE], lit5 = sp * 10u / 127u, k;   /* in half chilis */
     for (k = 0; k < 5u; k++) {
         uint32_t lit = lit5 >= 2u * k + 2u ? 2u : lit5 == 2u * k + 1u ? 1u : 0u;
-        int32_t x = 1 + (int32_t)k * 14, y = 5;
+        int32_t x = 2 + (int32_t)k * 15, y = 4;
         if (lit && sp)                                /* the wiggle: faster and wider with the amount */
             y += VSIN[(ui.frame * (2u + sp / 24u) + k * 13u) & 63u] * (int32_t)(1u + sp / 50u) / 64;
         vary_chili(x, y, lit, sp > 100u);
@@ -794,7 +797,7 @@ static uint32_t vary_pass_seen, vary_flash, vary_scroll;
 UI_SMALL static void vary_helix(const track_t *t)
 {
     uint32_t mu = is_drum(t) ? 0u : (uint32_t)t->p[P_SMUT], x;
-    const int32_t x0 = 152, w = 86, cy = 14, amp = 11;
+    const int32_t x0 = 84, w = 154, cy = 13, amp = 11;
     if (t->pass != vary_pass_seen) {                  /* a pass went by: it mutated */
         vary_pass_seen = t->pass;
         if (mu && song.playing)
@@ -848,35 +851,53 @@ UI_SMALL static void vary_dice_anim(void)
     uint32_t k, e = VARY_DICE_T - vary_dice_t;        /* frames since the roll */
     for (k = 0; k < 2u; k++) {
         int32_t x = 30 + (int32_t)(e * 7u) + (int32_t)k * 34, b = (int32_t)vary_dice_t * 2;
-        int32_t y = 80 - (VSIN[(e * 5u + k * 9u) & 31u] < 0 ? -VSIN[(e * 5u + k * 9u) & 31u] : VSIN[(e * 5u + k * 9u) & 31u]) * b / 64 / 1;
+        int32_t y = 100 - (VSIN[(e * 5u + k * 9u) & 31u] < 0 ? -VSIN[(e * 5u + k * 9u) & 31u] : VSIN[(e * 5u + k * 9u) & 31u]) * b / 64 / 1;
         uint32_t settle = vary_dice_t < 6u, face = settle ? vary_dice_face + k * 3u : dir_hash(e / 2u, k) % 6u;
-        vary_die(x, y > 80 ? 80 : y, face, !settle && ((e / 2u + k) & 1u));
+        vary_die(x, y > 100 ? 100 : y, face, !settle && ((e / 2u + k) & 1u));
     }
 }
 static uint32_t vr_idx = 0xFFFFu, vr_t0, vr_dt = 8u;   /* the scroll: the step on, the frame it came, frames a step */
+static uint32_t vr_cur, vr_fr;                      /* this frame's step at the playhead and pixels past it (the footer too) */
+#define VR_X0 22                                    /* the roll: left of it the C's names */
+#define VR_CW 12                                    /* a step */
+#define VR_PX (VR_X0 + 3 * VR_CW)                   /* the playhead, three steps in */
+UI_SMALL static void vary_scroll_pos(const track_t *t)
+{
+    uint32_t len = trk_len(t);
+    vr_cur = song.playing ? t->seq_idx % len : 0u;
+    vr_fr = 0;
+    if (!song.playing) {
+        vr_idx = 0xFFFFu;
+        return;
+    }
+    if (vr_cur != vr_idx) {                         /* smooth: how far into the step, from how long the last one took */
+        uint32_t d = ui.frame - vr_t0;
+        if (vr_idx != 0xFFFFu && d && d < 120u && vr_cur == (vr_idx + 1u) % len)
+            vr_dt = d;
+        vr_idx = vr_cur;
+        vr_t0 = ui.frame;
+    }
+    vr_fr = (ui.frame - vr_t0) * VR_CW / (vr_dt ? vr_dt : 1u);
+    if (vr_fr > VR_CW - 1u)
+        vr_fr = VR_CW - 1u;
+}
+/* step r from the playhead: its index, the pass it plays in, its x; 0 if off the roll */
+UI_SMALL static int vary_cell(const track_t *t, int32_t r, uint32_t *idx, uint32_t *pass, int32_t *x)
+{
+    int32_t len = (int32_t)trk_len(t), a = (int32_t)vr_cur + r;
+    *x = VR_PX + r * VR_CW - (int32_t)vr_fr;
+    *idx = (uint32_t)((a % len + len) % len);
+    *pass = t->pass + (a >= len ? (uint32_t)(a / len) : 0u) - (a < 0 ? 1u : 0u);
+    return *x + VR_CW > VR_X0 && *x < 240;
+}
 UI_SMALL static void vary_roll(track_t *t)
 {
-    const int32_t X0 = 2, W = 236, Y0 = 32, H = 64, PX = 56;
-    uint32_t len = trk_len(t), cur = song.playing ? t->seq_idx % len : 0u, i, j, fr = 0;
-    int32_t cw = 14, lo = 127, hi = 0, r, span;
-    uint16_t tc = C_HI, tm = C_GRAY;
-    if (song.playing) {                               /* smooth: how far into the step, from how long the last one took */
-        if (cur != vr_idx) {
-            uint32_t d = ui.frame - vr_t0;
-            if (vr_idx != 0xFFFFu && d && d < 120u && cur == (vr_idx + 1u) % len)
-                vr_dt = d;
-            vr_idx = cur;
-            vr_t0 = ui.frame;
-        }
-        fr = (ui.frame - vr_t0) * (uint32_t)cw / (vr_dt ? vr_dt : 1u);
-        if (fr > (uint32_t)cw - 1u)
-            fr = (uint32_t)cw - 1u;
-    } else {
-        vr_idx = 0xFFFFu;
-    }
-    cv_rect(X0, Y0 - 2, W, 1, C_LINE);
-    cv_rect(PX + cw / 2, Y0 - 1, 1, H + 2, C_LINE);   /* the playhead's line */
-    if (!is_drum(t)) {                                /* the pitch range over the whole pattern (it holds still as it scrolls) */
+    const int32_t Y0 = 30, YB = 121;                /* the roll's rows */
+    uint32_t len = trk_len(t), i, j, idx, pass, l;
+    uint16_t c = TE_COL[song.sel & 3u], cd = TE_DIM[song.sel & 3u];
+    int32_t lo = 127, hi = 0, rh, r, x;
+    char b[8];
+    if (!is_drum(t)) {                              /* the pitch range over the whole pattern, stored and as played */
         for (i = 0; i < len; i++) {
             const step_t *s = &t->step[i];
             step_t v;
@@ -892,98 +913,214 @@ UI_SMALL static void vary_roll(track_t *t)
             }
         }
         if (hi < lo)
-            return;
-        if (hi - lo < 12) {
-            int32_t m = (hi + lo) / 2;
-            lo = m - 6, hi = m + 6;
+            lo = 60, hi = 60;
+        if (hi - lo < 11) {
+            lo = clamp((lo + hi) / 2 - 6, 0, 115);
+            hi = lo + 11;
         }
-    }
-    span = hi - lo > 0 ? hi - lo : 1;
-    {
-        uint32_t used = 0, rows = 0, row[DRUM_LANES], l;
-        int32_t rh = 12;
-        if (is_drum(t)) {
-            for (i = 0; i < len; i++)
-                used |= dstep_mask(&t->dstep[i]);
-            for (l = 0; l < DRUM_LANES; l++)
-                if ((used >> l) & 1u)
-                    row[l] = rows++;
-            if (!rows)
-                return;
-            rh = H / (int32_t)rows > 14 ? 14 : H / (int32_t)rows;
-        }
-        for (r = -4; r <= 14; r++) {                  /* the steps around the playhead, the loop repeating */
-            int32_t abs_i = (int32_t)cur + r, x = X0 + PX + r * cw - (int32_t)fr;
-            uint32_t idx = (uint32_t)((abs_i % (int32_t)len + (int32_t)len) % (int32_t)len);
-            uint32_t pass = t->pass + (abs_i >= (int32_t)len ? 1u : 0u) - (abs_i < 0 ? 1u : 0u);
-            if (x + cw <= X0 || x >= X0 + W)
+        lo = clamp(lo - 1, 0, 127), hi = clamp(hi + 1, 0, 127);
+        rh = (YB - Y0) / (hi - lo + 1);
+        if (rh < 2)
+            rh = 2;
+        for (i = (uint32_t)lo; i <= (uint32_t)hi; i++) {   /* rows: the black keys' bands, the C's ruled and named */
+            int32_t y = YB - ((int32_t)i - lo + 1) * rh;
+            uint32_t pc = i % 12u;
+            if (y < Y0)
                 continue;
-            if (idx == 0u)                            /* the loop's start */
-                cv_rect(x, Y0 - 1, 1, H + 2, C_DIM);
-            if (is_drum(t)) {
-                const dstep_t *s = &t->dstep[idx];
+            if ((0x54Au >> pc) & 1u)
+                cv_rect(VR_X0, y, 240 - VR_X0, rh, TE_G1);
+            if (!pc) {
+                note_name(b, i);
+                cv_text(0, y + rh / 2 - 6, &FONT_S, b, C_DIM);
+                cv_rect(VR_X0, y + rh - 1, 240 - VR_X0, 1, C_GRAY);
+            }
+        }
+    } else {
+        rh = 0;
+    }
+    for (r = -4; r <= 18; r++)                       /* a line each beat, brighter each bar, the loop's start brightest */
+        if (vary_cell(t, r, &idx, &pass, &x) && x >= VR_X0 && idx % 4u == 0u)
+            cv_rect(x, Y0, 1, YB - Y0, idx == 0u ? C_AMB : idx % 16u ? C_DIM : C_GRAY);
+    if (is_drum(t)) {                               /* a row per sound in the pattern, a hit's size its level */
+        uint32_t used = 0, rows = 0, row[DRUM_LANES];
+        int32_t dh;
+        for (i = 0; i < len; i++)
+            used |= dstep_mask(&t->dstep[i]);
+        for (l = 0; l < DRUM_LANES; l++)
+            if ((used >> l) & 1u)
+                row[l] = rows++;
+        if (rows) {
+            dh = (YB - Y0) / (int32_t)rows > 16 ? 16 : (YB - Y0) / (int32_t)rows;
+            for (r = -4; r <= 18; r++) {
+                const dstep_t *s;
                 dstep_t v;
-                int32_t cx = x + cw / 2;
+                int32_t cx;
+                if (!vary_cell(t, r, &idx, &pass, &x))
+                    continue;
+                s = &t->dstep[idx];
                 if (!vary_dbuild(t, idx, pass, &v))
                     v = *s;
+                cx = x + VR_CW / 2;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    int32_t cy = Y0 + (int32_t)row[l] * rh + rh / 2, sz;
-                    uint32_t on1 = (dstep_mask(&v) >> l) & 1u, lv;
-                    if (!((dstep_mask(s) >> l) & 1u))
+                    int32_t cy = Y0 + (int32_t)row[l] * dh + dh / 2, sz;
+                    uint32_t lv, lv0;
+                    if (!((dstep_mask(s) >> l) & 1u) || cx < VR_X0)
                         continue;
-                    if (!on1) {                       /* SPICE skips it */
-                        cv_line(cx - 3, cy - 3, cx + 3, cy + 3, VC_SPICE), cv_line(cx - 2, cy - 3, cx + 4, cy + 3, VC_SPICE);
-                        cv_line(cx - 3, cy + 3, cx + 3, cy - 3, VC_SPICE), cv_line(cx - 2, cy + 3, cx + 4, cy - 3, VC_SPICE);
+                    lv0 = dstep_lvl(s, l);
+                    if (!((dstep_mask(&v) >> l) & 1u)) {   /* SPICE skips it: its outline, a red x */
+                        sz = 7;
+                        cv_rect(cx - 3, cy - 3, 7, 1, C_GRAY), cv_rect(cx - 3, cy + 3, 7, 1, C_GRAY);
+                        cv_rect(cx - 3, cy - 3, 1, 7, C_GRAY), cv_rect(cx + 3, cy - 3, 1, 7, C_GRAY);
+                        cv_line(cx - 3, cy - 3, cx + 3, cy + 3, VC_SPICE), cv_line(cx - 3, cy + 3, cx + 3, cy - 3, VC_SPICE);
                         continue;
                     }
                     lv = dstep_lvl(&v, l);
                     sz = lv == LV_GHOST ? 3 : lv == LV_SOFT ? 5 : lv == LV_HARD ? 9 : 7;
-                    if (sz > rh - 2)
-                        sz = rh - 2 < 2 ? 2 : rh - 2;
-                    cv_rect(cx - sz / 2, cy - sz / 2, sz, sz, dstep_lvl(s, l) != lv ? VC_SPICE : tc);
-                }
-            } else {
-                const step_t *s = &t->step[idx];
-                step_t v;
-                uint32_t g, tr = trk_index(t);
-                int32_t dw, xn = x + 1;
-                if (s->time != ST_NOTE)
-                    continue;
-                if (!vary_build(t, idx, pass, &v, &g))
-                    v = *s, g = 128u;
-                dw = (cw - 2) * (int32_t)g / 128;
-                dw = dw < 2 ? 2 : dw > cw - 1 ? cw - 1 : dw;
-                for (j = 0; j < s->n; j++)            /* the stored note, dim */
-                    cv_rect(xn, Y0 + H - 3 - (s->note[j] - lo) * (H - 5) / span, cw - 2, 2, C_DIM);
-                if (v.time != ST_NOTE) {              /* SPICE skips the step */
-                    int32_t y = Y0 + H - 3 - (s->note[0] - lo) * (H - 5) / span;
-                    cv_line(xn + 1, y - 4, xn + cw - 4, y + 4, VC_SPICE), cv_line(xn + 2, y - 4, xn + cw - 3, y + 4, VC_SPICE);
-                    cv_line(xn + 1, y + 4, xn + cw - 4, y - 4, VC_SPICE), cv_line(xn + 2, y + 4, xn + cw - 3, y - 4, VC_SPICE);
-                    continue;
-                }
-                for (j = 0; j < v.n; j++) {
-                    uint32_t m = s->note[j];
-                    int32_t y0 = Y0 + H - 3 - (s->note[j] - lo) * (H - 5) / span, y1 = Y0 + H - 3 - (v.note[j] - lo) * (H - 5) / span;
-                    uint16_t c;
-                    if (tr < NPART && mut_live[tr] && t->p[P_SMUT] && mut_base[tr][idx][j] == s->note[j])
-                        m = mut_note[tr][idx][j];
-                    c = v.note[j] != m ? VC_SPICE : m != s->note[j] ? VC_MUT : (step_vel(&v, j) < 64u ? tm : tc);
-                    if (y1 != y0)
-                        cv_line(xn + dw / 2, y0, xn + dw / 2, y1, c == VC_MUT ? RGB(40, 180, 96) : RGB(200, 40, 34));
-                    cv_rect(xn, y1 - 1, dw, 4, c);
+                    if (sz > dh - 2)
+                        sz = dh - 2 < 2 ? 2 : dh - 2;
+                    if (lv != lv0)                    /* SPICE moved its level: red in a white frame (the drum track is orange) */
+                        cv_rect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2, C_WHITE);
+                    cv_rect(cx - sz / 2, cy - sz / 2, sz, sz, lv != lv0 ? VC_SPICE : lv == LV_GHOST ? cd : c);
+                    if (lv == LV_SOFT && lv == lv0 && sz > 3)
+                        cv_rect(cx - sz / 2 + 1, cy - sz / 2 + 1, sz - 2, sz - 2, C_BLACK);
                 }
             }
         }
+    } else {
+        for (r = -6; r <= 18; r++) {                 /* the notes: from further left, a long one reaches in */
+            const step_t *s;
+            step_t v;
+            uint32_t g, tr = trk_index(t), n;
+            int32_t xa, xb, xe;
+            if (!vary_cell(t, r, &idx, &pass, &x))
+                if (x >= 240)
+                    continue;
+            s = &t->step[idx];
+            if (s->time != ST_NOTE || !s->n)
+                continue;
+            if (!vary_build(t, idx, pass, &v, &g))
+                v = *s, g = 128u;
+            n = note_len(t, idx);
+            xa = x + 1;
+            xb = x + (int32_t)n * VR_CW - 1;               /* stored length */
+            xe = xa + (xb - xa) * (int32_t)g / 128;        /* as played (SPICE's gate) */
+            if (xe < xa + 2)
+                xe = xa + 2;
+            if (xb <= VR_X0)
+                continue;
+            for (j = 0; j < s->n; j++) {
+                int32_t y0 = YB - ((int32_t)s->note[j] - lo + 1) * rh + 1, y1, xl = xa < VR_X0 ? VR_X0 : xa;
+                uint32_t m = s->note[j], f;
+                uint16_t col;
+                if (v.time != ST_NOTE) {              /* skipped: its outline, a red x */
+                    cv_rect(xl, y0, xb - xl, 1, C_GRAY), cv_rect(xl, y0 + rh - 2, xb - xl, 1, C_GRAY);
+                    if (xa >= VR_X0)
+                        cv_rect(xa, y0, 1, rh - 1, C_GRAY);
+                    cv_rect(xb - 1, y0, 1, rh - 1, C_GRAY);
+                    if (j == 0u && xa >= VR_X0) {
+                        int32_t cx = xa + 5, cy = y0 + rh / 2;
+                        cv_line(cx - 3, cy - 3, cx + 3, cy + 3, VC_SPICE), cv_line(cx - 2, cy - 3, cx + 4, cy + 3, VC_SPICE);
+                        cv_line(cx - 3, cy + 3, cx + 3, cy - 3, VC_SPICE), cv_line(cx - 2, cy + 3, cx + 4, cy - 3, VC_SPICE);
+                    }
+                    continue;
+                }
+                if (tr < NPART && mut_live[tr] && t->p[P_SMUT] && mut_base[tr][idx][j] == s->note[j])
+                    m = mut_note[tr][idx][j];
+                y1 = YB - ((int32_t)v.note[j] - lo + 1) * rh + 1;
+                f = note_force(&v, j);
+                col = v.note[j] != m ? VC_SPICE : m != s->note[j] ? VC_MUT : f ? c : cd;
+                if (y1 != y0) {                       /* moved: an outline where it was, a line to where it is */
+                    cv_rect(xl, y0, xb - xl, 1, C_GRAY), cv_rect(xl, y0 + rh - 2, xb - xl, 1, C_GRAY);
+                    if (xa >= VR_X0)
+                        cv_rect(xa, y0, 1, rh - 1, C_GRAY);
+                    cv_rect(xb - 1, y0, 1, rh - 1, C_GRAY);
+                    if (xa + 3 >= VR_X0)
+                        cv_line(xa + 3, y0 + rh / 2, xa + 3, y1 + rh / 2, col);
+                }
+                cv_rect(xl, y1, xe - xl, rh - 1, col);
+                if (f == 1u && rh > 4 && xe - xl > 2)  /* SOFT: hollow (NOTES) */
+                    cv_rect(xl + 1, y1 + 1, xe - xl - 2, rh - 3, C_BLACK);
+                if (f == 4u)                          /* ACC: a white cap */
+                    cv_rect(xl, y1, xe - xl, 2, C_WHITE);
+            }
+        }
     }
-    cv_rect(X0 + PX + cw / 2 - 3, Y0 + H + 1, 7, 2, C_WHITE);   /* the playhead */
+    cv_rect(VR_PX + VR_CW / 2, Y0, 1, YB - Y0, C_HI);   /* the playhead */
+    cv_rect(VR_PX + VR_CW / 2 - 2, Y0, 5, 2, C_HI);
+}
+/* the velocity lane, in the footer's first row (drawn there with cv_oy pulling the graph's rows up): each step's
+ * loudest note as it plays, a tick at its stored velocity, red between the two; ACC a white cap; skipped a red x */
+UI_SMALL static void vary_vel_lane(track_t *t, int32_t yb, int32_t h)
+{
+    int32_t r, x;
+    uint32_t idx, pass, j, l;
+    uint16_t c = TE_COL[song.sel & 3u];
+    cv_text(0, yb - 13, &FONT_S, "VEL", C_DIM);
+    cv_rect(VR_X0, yb, 240 - VR_X0, 1, C_LINE);
+    for (r = -4; r <= 18; r++) {
+        uint32_t v0 = 0, v1 = 0, acc = 0, skip = 0;
+        int32_t h0, h1, xa;
+        if (!vary_cell(t, r, &idx, &pass, &x) || x + 2 < VR_X0)
+            continue;
+        if (is_drum(t)) {
+            const dstep_t *s = &t->dstep[idx];
+            dstep_t v;
+            if (!vary_dbuild(t, idx, pass, &v))
+                v = *s;
+            for (l = 0; l < DRUM_LANES; l++) {
+                if ((dstep_mask(s) >> l) & 1u) {
+                    uint32_t a = lvl_vel(dstep_lvl(s, l), 100);
+                    v0 = a > v0 ? a : v0;
+                }
+                if ((dstep_mask(&v) >> l) & 1u) {
+                    uint32_t a = lvl_vel(dstep_lvl(&v, l), 100);
+                    v1 = a > v1 ? a : v1;
+                }
+            }
+            skip = v0 && !v1;
+        } else {
+            const step_t *s = &t->step[idx];
+            step_t v;
+            uint32_t g;
+            if (s->time != ST_NOTE || !s->n)
+                continue;
+            if (!vary_build(t, idx, pass, &v, &g))
+                v = *s;
+            for (j = 0; j < s->n; j++)
+                v0 = step_vel(s, j) > v0 ? step_vel(s, j) : v0;
+            if (v.time == ST_NOTE)
+                for (j = 0; j < v.n; j++)
+                    v1 = step_vel(&v, j) > v1 ? step_vel(&v, j) : v1;
+            skip = v.time != ST_NOTE;
+            acc = (v.flags & SF_ACCENT) != 0;
+        }
+        if (!v0)
+            continue;
+        xa = x + 3;
+        if (skip) {
+            cv_line(xa, yb - 6, xa + 5, yb - 1, VC_SPICE), cv_line(xa, yb - 1, xa + 5, yb - 6, VC_SPICE);
+            continue;
+        }
+        h0 = (int32_t)v0 * h / 127, h1 = (int32_t)v1 * h / 127;
+        h0 = h0 < 1 ? 1 : h0, h1 = h1 < 1 ? 1 : h1;
+        cv_rect(xa, yb - (h1 < h0 ? h1 : h0), 6, h1 < h0 ? h1 : h0, c);   /* the part both share */
+        if (h1 > h0)
+            cv_rect(xa, yb - h1, 6, h1 - h0, VC_SPICE);              /* louder than stored */
+        else if (h1 < h0)
+            cv_rect(xa, yb - h0, 6, 1, VC_SPICE), cv_rect(xa, yb - h0, 1, h0 - h1, VC_SPICE),
+                cv_rect(xa + 5, yb - h0, 1, h0 - h1, VC_SPICE);     /* softer: red outline up to where it was */
+        cv_rect(xa - 1, yb - h0, 8, 1, C_WHITE);                     /* the stored velocity's tick */
+        if (acc)
+            cv_rect(xa, yb - h1, 6, 2, C_WHITE);
+    }
+    cv_rect(VR_PX + VR_CW / 2, yb - h, 1, h, C_HI);
 }
 UI_SMALL static void graph_vary(track_t *t)
 {
+    vary_scroll_pos(t);
     vary_spice_meter(t);
     vary_helix(t);
     vary_roll(t);
-    cv_text(76, -2, &FONT_S, "F3 DICE", C_GRAY);
-    cv_text(76, 12, &FONT_S, "F#3 LOCK", C_GRAY);
     if (vary_dice_t) {
         vary_dice_anim();
         vary_dice_t--;
@@ -1037,7 +1174,8 @@ UI_SMALL static void draw_graph(void)
         case GR_SLCR:
             graph_slicer(t, c);
             break;
-        case GR_VARY:                                /* fm1: chilis, helix, the pattern as it plays */
+        case GR_VARY:                                /* fm1: chilis, helix, the pattern as it plays (from the top) */
+            cv_oy = 0;
             graph_vary(TSEL);
             break;
         case GR_BROWSE:
@@ -1061,9 +1199,9 @@ UI_SMALL static void draw_graph(void)
         }
     }
     top = !ui.home && !drum_note && (pg->graph == GR_BROWSE || pg->graph == GR_SLOTS || pg->graph == GR_USER ||
-                                     pg->graph == GR_ROLL || big_page(pg));   /* these draw from the top */
+                                     pg->graph == GR_ROLL || pg->graph == GR_VARY || big_page(pg));   /* these draw from the top */
     cv_oy = 0;
-    if (ui.hot_t && settings.zoom && !(top && (big_page(pg) || pg->graph == GR_ROLL) && !drum_note)) {   /* (the big values show it already) */                 /* focus (menu ZOOM): the touched value, large and white */
+    if (ui.hot_t && settings.zoom && !(top && (big_page(pg) || pg->graph == GR_ROLL || pg->graph == GR_VARY) && !drum_note)) {   /* (the big values show it already) */                 /* focus (menu ZOOM): the touched value, large and white */
         int32_t x;
         top = 1;
         cv_rect(0, 0, 150, 50, C_BLACK);
@@ -1093,15 +1231,37 @@ UI_SMALL static uint32_t page_pos(uint32_t *n)
     return k;
 }
 
+/* the footer's row 2: engine icon + name, preset, page (fm1: its own, the VARY footer draws it too) */
+UI_SMALL static void foot_names(const track_t *t, const char *ename, const char *pn, const char *ti)
+{
+    char en[10];
+    int32_t x;
+    (void)t;
+    x = 4;
+    if (FELUCCA_ICONS) {
+        cv_icon(x, 21, engine_icon(ename), C_GRAY);
+        x += 14;
+    }
+    fit(en, ename, &FONT_S, 90 - (x - 4));
+    x = cv_text(x, 20, &FONT_S, en, C_HI);
+    {
+        char pf[16];
+        int32_t room = 236 - text_w(&FONT_S, ti) - 10 - (x + 10);
+        str_cpy(pf, pn, sizeof pf);
+        while (pf[0] && text_w(&FONT_S, pf) > room)
+            pf[str_len(pf) - 1u] = 0;
+        cv_text(x + 10, 20, &FONT_S, pf, C_AMB);
+    }
+    cv_text(236 - text_w(&FONT_S, ti), 20, &FONT_S, ti, C_GRAY);
+}
 UI_SMALL static void draw_foot(void)
 {
-    char s[48], pn[16], en[10], ti[20];
+    char s[48], pn[16], ti[20];
     const track_t *t = TSEL;
     uint32_t sig;
     const page_t *pg = cur_page();
     const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
     const char *ename = is_drum(t) ? "DRUM" : e->name;
-    int32_t x;
     pn[0] = 0;
     if (is_drum(t))
         str_cpy(pn, DRUM_KIT_NAMES[drum_kit()], sizeof pn);
@@ -1132,9 +1292,24 @@ UI_SMALL static void draw_foot(void)
         sig = str_hash(0x9E3779B9u, s) + ph * 97u + (song.seq_mode ? ui.cursor : 0xFFu) * 3001u + steps_hash(t) +
               ui.bank * 7u + (uint32_t)t->p[P_SLEN] * 13u;
     }
-    if (!ui.force && sig == ui.foot_sig)
-        return;
-    ui.foot_sig = sig;
+    {   /* fm1: SEQ > VARY: row 1 is the roll's velocity lane, moving with it */
+        uint32_t vary = !ui.home && cur_page()->graph == GR_VARY && !(is_drum(t) && !page_for_drum(cur_page()));
+        if (vary)
+            sig ^= (ui.frame / 2u + 1u) * 2654435761u + vary_seed[song.sel % NTRK] + t->pass * 31u;
+        if (!ui.force && sig == ui.foot_sig)
+            return;
+        ui.foot_sig = sig;
+        if (vary) {
+            cv_begin(240, H_FOOT + 4u, C_BLACK);      /* from the graph's last row on (no gap between them) */
+            cv_oy = -(int32_t)H_GRAPH;
+            vary_vel_lane((track_t *)t, H_GRAPH + 17, 15);
+            cv_oy = 4;
+            foot_names(t, ename, pn, ti);
+            cv_oy = 0;
+            cv_blit(0, Y_FOOT - 4u);
+            return;
+        }
+    }
     cv_begin(240, H_FOOT, C_BLACK);
     {
         uint32_t i;
@@ -1152,22 +1327,7 @@ UI_SMALL static void draw_foot(void)
                 cv_rect(sx - 1, 13, 3, 3, C_WHITE);
         }
     }
-    x = 4;
-    if (FELUCCA_ICONS) {                              /* row 2: engine icon + name, preset, page */
-        cv_icon(x, 21, engine_icon(ename), C_GRAY);
-        x += 14;
-    }
-    fit(en, ename, &FONT_S, 90 - (x - 4));
-    x = cv_text(x, 20, &FONT_S, en, C_HI);
-    {
-        char pf[16];
-        int32_t room = 236 - text_w(&FONT_S, ti) - 10 - (x + 10);
-        str_cpy(pf, pn, sizeof pf);
-        while (pf[0] && text_w(&FONT_S, pf) > room)
-            pf[str_len(pf) - 1u] = 0;
-        cv_text(x + 10, 20, &FONT_S, pf, C_AMB);
-    }
-    cv_text(236 - text_w(&FONT_S, ti), 20, &FONT_S, ti, C_GRAY);
+    foot_names(t, ename, pn, ti);
     cv_blit(0, Y_FOOT);
 }
 UI_SMALL static void draw_columns(void)
