@@ -2676,6 +2676,10 @@ static union { step_t s; dstep_t d; } vary_cur[NTRK];
 static uint8_t mut_note[NPART][NSTEP][4];         /* MUTATE: the notes now */
 static uint8_t mut_base[NPART][NSTEP][4];         /* ... and the stored notes they came from (an edit starts again) */
 static uint8_t mut_live[NPART];
+static uint8_t mut_rat[NPART][NSTEP];             /* MUTATE: each step's ratchets now (2 bits a note) ... */
+static uint8_t mut_rbase[NPART][NSTEP];           /* ... and the stored ones they came from */
+static dstep_t mut_drum[NSTEP], mut_dbase[NSTEP]; /* MUTATE on the drum track: the steps now, the stored ones */
+static uint8_t mut_dlive;
 static int vary_plain(const track_t *t)
 {
     return ((song.rec >> trk_index(t)) & 1u) || (ft_on && ft_trk == trk_index(t));
@@ -2710,10 +2714,13 @@ static int vary_build(track_t *t, uint32_t idx, uint32_t pass, step_t *v, uint32
     if (vary_plain(t) || (!mut && !spice) || s->time != ST_NOTE || !s->n)
         return 0;
     *v = *s;
-    if (mut)
+    if (mut) {
         for (j = 0; j < s->n && j < 4u; j++)
             if (mut_base[tr][idx % NSTEP][j] == s->note[j])
                 v->note[j] = mut_note[tr][idx % NSTEP][j];
+        if (mut_rbase[tr][idx % NSTEP] == s->rat)
+            v->rat = mut_rat[tr][idx % NSTEP];
+    }
     if (spice && vary_chance(t, idx, pass)) {
         uint32_t h = dir_hash(vary_seed[tr], idx), h2 = dir_hash(h, 0x51CEu);
         int32_t vel = s->vel ? s->vel : 96, g;
@@ -2722,11 +2729,16 @@ static int vary_build(track_t *t, uint32_t idx, uint32_t pass, step_t *v, uint32
             v->n = 0;
             return 1;
         }
-        if (((h >> 7) & 127u) < spice / 3u) {         /* an octave up or down: 1 in 3 at most */
+        if (((h >> 7) & 127u) < spice / 3u) {         /* an octave up or down: 1 in 3 at most; within an octave of
+                                                       * the note as written (MUTATE's drift too): the other way then */
             int32_t d = (h >> 14) & 1u ? 12 : -12;
-            for (j = 0; j < v->n; j++)
-                if ((int32_t)v->note[j] + d >= 12 && (int32_t)v->note[j] + d <= 120)
-                    v->note[j] = (uint8_t)(v->note[j] + d);
+            for (j = 0; j < v->n; j++) {
+                int32_t n = v->note[j], o = s->note[j], e = n + d;
+                if (e - o > 12 || o - e > 12)
+                    e = n - d;
+                if (e - o <= 12 && o - e <= 12 && e >= 12 && e <= 120)
+                    v->note[j] = (uint8_t)e;
+            }
         }
         vel += ((int32_t)(h2 & 255u) - 128) * (int32_t)spice / 340;   /* velocity: +-48 at most */
         v->vel = (uint8_t)clamp(vel, 1, 127);
@@ -2735,15 +2747,34 @@ static int vary_build(track_t *t, uint32_t idx, uint32_t pass, step_t *v, uint32
     }
     return 1;
 }
-/* drum step idx as it plays: SPICE skips hits (never adds one) and moves their levels */
+/* the drum step idx after MUTATE (*m), before SPICE: 1 if MUTATE is live on it, else 0 (*m as stored) */
+static int vary_dmut(const track_t *t, uint32_t idx, dstep_t *m)
+{
+    const dstep_t *s = &t->dstep[idx % NSTEP];
+    if (mut_dlive && t->p[P_SMUT] > 0 && !memcmp(&mut_dbase[idx % NSTEP], s, sizeof *s)) {
+        *m = mut_drum[idx % NSTEP];
+        return 1;
+    }
+    *m = *s;
+    return 0;
+}
+/* drum step idx as it plays: MUTATE's hits (added, ratcheted, removed), then SPICE skips hits (never adds one) and
+ * moves their levels */
 static int vary_dbuild(track_t *t, uint32_t idx, uint32_t pass, dstep_t *v)
 {
-    uint32_t tr = trk_index(t), spice = (uint32_t)t->p[P_SPICE], m, l;
-    const dstep_t *s = &t->dstep[idx % NSTEP];
-    if (vary_plain(t) || !spice || !dstep_mask(s) || !vary_chance(t, idx, pass))
+    uint32_t tr = trk_index(t), spice = (uint32_t)t->p[P_SPICE], m, l, mut;
+    dstep_t src;
+    if (vary_plain(t))
         return 0;
-    *v = *s;
-    for (m = dstep_mask(s), l = 0; m; l++, m >>= 1) {
+    mut = (uint32_t)vary_dmut(t, idx, &src);
+    if (!spice || !dstep_mask(&src) || !vary_chance(t, idx, pass)) {
+        if (!mut)
+            return 0;
+        *v = src;
+        return 1;
+    }
+    *v = src;
+    for (m = dstep_mask(&src), l = 0; m; l++, m >>= 1) {
         uint32_t h = dir_hash(vary_seed[tr], idx * 16u + l), sh = (l & 3u) * 2u;
         if (!(m & 1u))
             continue;
@@ -2754,21 +2785,86 @@ static int vary_dbuild(track_t *t, uint32_t idx, uint32_t pass, dstep_t *v)
     }
     return 1;
 }
-/* MUTATE, once a pass (MiniFreak): each note 75 % stays, 5 % a fifth up, 5 % a fourth down, 5 % an octave up, 5 % down,
- * 3 % swaps with the next step's, 2 % with the one after; under 100 % the changes are that much rarer. In key. */
+/* MUTATE on the drum track, once a pass. Each hit: a ratchet 4 % (x2 / x3; back to x1 12 %: about 1 hit in 4 has one),
+ * 6 % a new level (any), 6 % it goes if MUTATE added it (a written hit never goes: SPICE's skips do that). Each step a lane
+ * leaves empty in the pattern (a lane with at least one hit; a lane with none never gets one) gets a hit at a random
+ * level at 4 % x the lane's hits / its empty steps, so the added hits come and go and a lane keeps about the hits it
+ * was written with, plus a few: it breathes, never fills up. Under 100 % that much rarer. */
+static void mutate_drums(track_t *t, uint32_t len)
+{
+    uint32_t amt = (uint32_t)t->p[P_SMUT], i, l, used = 0, k0[DRUM_LANES];
+    if (!amt) {
+        mut_dlive = 0;
+        return;
+    }
+    for (i = 0; i < NSTEP; i++)                       /* new, or a step edited since: from the stored step */
+        if (!mut_dlive || memcmp(&mut_dbase[i], &t->dstep[i], sizeof(dstep_t)))
+            mut_dbase[i] = mut_drum[i] = t->dstep[i];
+    mut_dlive = 1;
+    for (l = 0; l < DRUM_LANES; l++) {
+        k0[l] = 0;
+        for (i = 0; i < len && i < NSTEP; i++)
+            k0[l] += (uint32_t)dstep_has(&t->dstep[i], l);
+        if (k0[l])
+            used |= 1u << l;
+    }
+    for (i = 0; i < len && i < NSTEP; i++) {
+        dstep_t *d = &mut_drum[i];
+        for (l = 0; l < DRUM_LANES; l++) {
+            uint32_t r, q;
+            if (!((used >> l) & 1u))
+                continue;
+            r = rng() % 12700u;
+            if (r >= 100u * amt)
+                continue;
+            q = r / amt;                              /* 0..99, the odds at 100 % */
+            if (dstep_has(d, l)) {
+                uint32_t lv = dstep_lvl(d, l), rt = dstep_rat(d, l);
+                if (rt ? q < 12u : q < 4u)            /* ratchets: on 4 %, back to x1 12 % (about 1 hit in 4) */
+                    dstep_set(d, l, lv, rt ? 0u : 1u + (rng() & 1u));
+                else if (q >= 12u && q < 18u)
+                    dstep_set(d, l, rng() & 3u, rt);
+                else if (q >= 18u && q < 24u && !dstep_has(&t->dstep[i], l))
+                    dstep_clr(d, l);                  /* only a hit it added goes (SPICE drops the written ones) */
+            } else if (len > k0[l] && q * (len - k0[l]) * 3u < 12u * k0[l]) {   /* new: 4 % x hits / empty steps */
+                dstep_set(d, l, rng() & 3u, 0u);
+            }
+        }
+    }
+}
+/* a mutated note brought back within an octave of the note written there (Benjamin: the drift has to stay bounded) */
+static int32_t mut_fold(int32_t m, int32_t base)
+{
+    while (m - base > 12)
+        m -= 12;
+    while (base - m > 12)
+        m += 12;
+    return m;
+}
+/* MUTATE, once a pass (MiniFreak, plus ratchets): each note 72 % stays, 5 % a fifth up, 5 % a fourth down, 5 % an octave
+ * up, 5 % down, 3 % swaps with the next step's, 2 % with the one after, 3 % its ratchet (x1 -> x2 / x3 one time in
+ * three, a ratchet -> x1); under 100 % the changes are that much rarer. In key, and never more than an octave from the note
+ * written (mut_fold; an octave step past it turns back). The drum track: mutate_drums */
 static void mutate_pass(track_t *t, uint32_t len)
 {
     uint32_t tr = trk_index(t), amt = (uint32_t)t->p[P_SMUT], i, j;
-    if (tr >= NPART || vary_plain(t))
+    if (vary_plain(t))
+        return;
+    if (is_drum(t)) {
+        mutate_drums(t, len);
+        return;
+    }
+    if (tr >= NPART)
         return;
     if (!amt) {
         mut_live[tr] = 0;
         return;
     }
     for (i = 0; i < NSTEP; i++)                       /* new, or a step edited since: from the stored notes */
-        if (!mut_live[tr] || memcmp(mut_base[tr][i], t->step[i].note, 4)) {
+        if (!mut_live[tr] || memcmp(mut_base[tr][i], t->step[i].note, 4) || mut_rbase[tr][i] != t->step[i].rat) {
             memcpy(mut_base[tr][i], t->step[i].note, 4);
             memcpy(mut_note[tr][i], t->step[i].note, 4);
+            mut_rbase[tr][i] = mut_rat[tr][i] = t->step[i].rat;
         }
     mut_live[tr] = 1;
     for (i = 0; i < len && i < NSTEP; i++) {
@@ -2781,21 +2877,29 @@ static void mutate_pass(track_t *t, uint32_t len)
             if (r >= 100u * amt)
                 continue;
             q = r / amt;                              /* 0..99, the table at 100 % */
-            if (q < 75u)
+            if (q < 72u)
                 continue;
-            if (q < 80u) nm = key_snap(t, m + 7);
-            else if (q < 85u) nm = key_snap(t, m - 5);
-            else if (q < 90u) nm = m + 12;
-            else if (q < 95u) nm = m - 12;
-            else {
-                k = (i + (q < 98u ? 1u : 2u)) % len;
+            if (q < 77u) nm = key_snap(t, m + 7);
+            else if (q < 82u) nm = key_snap(t, m - 5);
+            else if (q < 87u) nm = m + 12;
+            else if (q < 92u) nm = m - 12;
+            else if (q >= 97u) {                      /* its ratchet: on 1 %, back to x1 3 % (about 1 note in 4 has one) */
+                uint32_t sh = 2u * j, rt = (mut_rat[tr][i] >> sh) & 3u;
+                if (!rt && rng() % 3u)
+                    continue;
+                rt = rt ? 0u : 1u + (rng() & 1u);
+                mut_rat[tr][i] = (uint8_t)((mut_rat[tr][i] & ~(3u << sh)) | rt << sh);
+                continue;
+            } else {
+                k = (i + (q < 95u ? 1u : 2u)) % len;
                 if (k != i && t->step[k].time == ST_NOTE && t->step[k].n > j) {
-                    uint8_t x = mut_note[tr][k][j];
-                    mut_note[tr][k][j] = (uint8_t)m;
-                    mut_note[tr][i][j] = x;
+                    int32_t x = mut_note[tr][k][j];
+                    mut_note[tr][k][j] = (uint8_t)mut_fold(m, mut_base[tr][k][j]);
+                    mut_note[tr][i][j] = (uint8_t)mut_fold(x, mut_base[tr][i][j]);
                 }
                 continue;
             }
+            nm = mut_fold(nm, mut_base[tr][i][j]);
             if (nm >= 12 && nm <= 120)
                 mut_note[tr][i][j] = (uint8_t)nm;
         }
@@ -2824,6 +2928,8 @@ UI_SMALL static void vary_lock(track_t *t)
     }
     if (tr < NPART)
         mut_live[tr] = 0;
+    if (is_drum(t))
+        mut_dlive = 0;
     vary_dice(t);
     fm1_irq_on();
 }
@@ -3107,8 +3213,7 @@ static void seq_tick(track_t *t, uint32_t adv)
         t->rat_lanes = 0;
         if (!(nabs % len)) {
             t->pass++;                               /* a new pass of the loop (recording: one undo) */
-            if (!is_drum(t))
-                mutate_pass(t, len);                 /* fm1: MUTATE builds on itself, once a pass */
+            mutate_pass(t, len);                     /* fm1: MUTATE builds on itself, once a pass (drums too) */
         }
         vary_on[trk_index(t)] = 0;
         vary_gate[trk_index(t)] = 128u;
