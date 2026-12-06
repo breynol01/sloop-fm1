@@ -141,6 +141,28 @@ UI_SMALL static void studio_open(uint32_t scope)
         ui.msg_t = 0; ui.entry_open = 0; return;
     }
 }
+/* fm1: SEQ on the DRUMS screen: GRID -> KIT -> SOUND -> SEQ > VARY (the drum track's SPICE and CHANCE), and from VARY
+ * back to the GRID (ui_input.c). EDIT and SELECT still go round the three drum pages only */
+UI_SMALL static void drum_seq_next(void)
+{
+    uint32_t i;
+    if (drum_page < 2u) {
+        drum_page++;
+        ui.msg_t = 0;
+        ui.force = 1;
+        return;
+    }
+    drum_page = 0;
+    for (i = 0; i < NPAGES; i++) if (PAGES[i].graph == GR_VARY) {
+        ui.page = (uint8_t)i;
+        ui.fam_last[FAM_SEQ] = ui.page;
+        ui.home = 0;
+        ui.msg_t = 0;
+        page_entered();
+        ui.force = 1;
+        return;
+    }
+}
 /* LIVE: REC, on any page. One record arm, on the selected track (it follows ALGORITHM). No
  * click (seq.c): playing, recording starts at once; stopped, REC arms and the first note
  * starts the loop (or, in an empty project, a free take that REC closes: seq.c ft_close).
@@ -658,7 +680,11 @@ UI_SMALL static void drum_screen_input(uint32_t pressed, uint32_t home, uint32_t
             if (ft_owns_press()) ;
             else if (!song.playing && arrangement_enabled && !arr_valid(&arrangement, arrangement_ready())) ui_message("EMPTY SECTION: REC");
             else transport_req = song.playing ? 2 : 1;
-        } else if (b == B_SEQ || b == B_EDIT) {
+        } else if (b == B_SEQ) {
+            drum_seq_next();                                /* GRID -> KIT -> SOUND -> VARY (fm1) */
+            if (!on_drum_page())
+                return;
+        } else if (b == B_EDIT) {
             drum_page = (uint8_t)((drum_page + 1u) % 3u);   /* GRID -> KIT -> SOUND (2.7) */
             ui.msg_t = 0;
             ui.force = 1;

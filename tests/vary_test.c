@@ -176,9 +176,70 @@ static void t_mutate(void)
     t->step[2].note[0] = 50;                          /* an edit */
     check(!vary_build(t, 2, 0, &v, &g) || v.note[0] == 50u, "a step edited since: plays the new note (not the mutation)");
     reset(); pattern(t);
-    t->p[P_SMUT] = 127;
-    mutate_pass(TDRUM, 16);
-    check(1, "MUTATE on the drum track: nothing (no notes)");
+    rng_state = 777u;
+    vary_seed[0] = 31u;
+    t->p[P_SMUT] = 127, t->p[P_SPICE] = 127, t->p[P_SCHANCE] = 127;
+    {
+        uint32_t far = 0, rats = 0, j;
+        for (p = 0; p < 60u; p++) {
+            mutate_pass(t, 16);
+            for (i = 0; i < 16u; i++) {
+                if (!vary_build(t, i, p, &v, &g) || v.time != ST_NOTE)
+                    continue;
+                for (j = 0; j < v.n; j++) {
+                    int32_t d = (int32_t)v.note[j] - (int32_t)t->step[i].note[j];
+                    far += d > 12 || d < -12;
+                }
+                rats += v.rat != t->step[i].rat;
+            }
+        }
+        printf("vary:   MUTATE + SPICE 100 %% for 60 passes: %u notes past an octave, %u steps ratcheted\n", far, rats);
+        check(!far, "MUTATE + SPICE: never more than an octave from the note written");
+        check(rats >= 5u, "MUTATE: changes ratchets too");
+    }
+}
+
+static void t_mutate_drums(void)
+{
+    track_t *t = TDRUM;
+    dstep_t v;
+    uint32_t i, p, ok = 1, added = 0, gone = 0, rats = 0, kick, kmin = 99, kmax = 0, back = 0, prev[16] = {0};
+    reset();
+    rng_state = 99u;
+    t->p[P_SLEN] = 16;
+    for (i = 0; i < 16u; i++) {
+        memset(&t->dstep[i], 0, sizeof t->dstep[i]);
+        t->dstep[i].on[0] = (uint8_t)(i % 4u == 0u ? 0x05u : 0x04u);   /* kick on the beat, a hat every step */
+    }
+    t->p[P_SPICE] = 0, t->p[P_SMUT] = 127;
+    for (p = 0; p < 40u; p++) {
+        mutate_pass(t, 16);
+        for (i = 0, kick = 0; i < 16u; i++) {
+            if (!vary_dbuild(t, i, p, &v))
+                v = t->dstep[i];
+            ok &= (dstep_mask(&v) & ~0x05u) == 0u;   /* only the lanes the pattern uses */
+            added += __builtin_popcount(dstep_mask(&v) & ~dstep_mask(&t->dstep[i]));
+            gone += __builtin_popcount(dstep_mask(&t->dstep[i]) & ~dstep_mask(&v));
+            rats += memcmp(v.rat, t->dstep[i].rat, 4) != 0;
+            back += __builtin_popcount(prev[i] & ~dstep_mask(&v));   /* an added hit gone again */
+            prev[i] = dstep_mask(&v) & ~dstep_mask(&t->dstep[i]);
+            kick += dstep_has(&v, 0);
+        }
+        kmin = kick < kmin ? kick : kmin, kmax = kick > kmax ? kick : kmax;
+    }
+    printf("vary:   drums MUTATE 100 %% for 40 passes: %u added, %u of them gone again, %u written gone, %u ratcheted, the kick "
+           "%u..%u hits (written 4)\n", added, back, gone, rats, kmin, kmax);
+    check(ok, "drums MUTATE: hits only on lanes that already have one");
+    check(added >= 5u && back >= 3u && rats >= 5u, "drums MUTATE: adds hits, takes its own away again, ratchets");
+    check(!gone, "drums MUTATE: never removes a written hit (SPICE does)");
+    check(kmax <= 9u, "drums MUTATE: a lane keeps about the hits it was written with (no filling up)");
+    for (i = 0; i < 16u; i++)
+        ok &= t->dstep[i].on[0] == (uint8_t)(i % 4u == 0u ? 0x05u : 0x04u) && !t->dstep[i].on[1];
+    check(ok, "drums MUTATE: the stored pattern is untouched");
+    t->p[P_SMUT] = 0;
+    for (i = 0, ok = 1; i < 16u; i++)
+        ok &= !vary_dbuild(t, i, 0, &v);
+    check(ok, "drums MUTATE 0: straight back to the stored beat");
 }
 
 static void t_lock(void)
@@ -226,6 +287,7 @@ int main(void)
     t_spice();
     t_drums();
     t_mutate();
+    t_mutate_drums();
     t_lock();
     t_render();
     printf("vary: %d failed\n", fails);

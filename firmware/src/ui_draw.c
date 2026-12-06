@@ -448,7 +448,7 @@ UI_SMALL static uint32_t graph_signature(void)
         for (i = 0; i < 4u; i++)
             h ^= (uint32_t)project_used(i) << (20u + i);
     if (pg->graph == GR_VARY) {                       /* fm1: animated while SPICE or MUTATE is up; the pattern, the pass */
-        uint32_t anim = t->p[P_SPICE] || (t->p[P_SMUT] && !is_drum(t)) || song.playing || vary_dice_t;   /* (scroll, dice) */
+        uint32_t anim = t->p[P_SPICE] || t->p[P_SMUT] || song.playing || vary_dice_t;   /* (scroll, dice) */
         h ^= (anim ? ui.frame / 2u + 1u : 0u) * 2654435761u + steps_hash(t) + t->pass * 7919u + vary_seed[song.sel % NTRK] * 31u +
              (song.playing ? t->seq_idx + 1u : 0u) * 104729u;
     }
@@ -796,7 +796,7 @@ UI_SMALL static void vary_spice_meter(const track_t *t)
 static uint32_t vary_pass_seen, vary_flash, vary_scroll;
 UI_SMALL static void vary_helix(const track_t *t)
 {
-    uint32_t mu = is_drum(t) ? 0u : (uint32_t)t->p[P_SMUT], x;
+    uint32_t mu = (uint32_t)t->p[P_SMUT], x;
     const int32_t x0 = 84, w = 154, cy = 13, amp = 11;
     if (t->pass != vary_pass_seen) {                  /* a pass went by: it mutated */
         vary_pass_seen = t->pass;
@@ -898,7 +898,8 @@ UI_SMALL static uint16_t vary_note_col(const track_t *t, uint32_t idx, const ste
     uint32_t tr = trk_index(t), m = s->note[j];
     if (tr < NPART && mut_live[tr] && t->p[P_SMUT] && mut_base[tr][idx % NSTEP][j] == s->note[j])
         m = mut_note[tr][idx % NSTEP][j];
-    return v->note[j] != m ? VC_SPICE : m != s->note[j] ? VC_MUT : note_force(v, j) ? TE_COL[song.sel & 3u] : TE_DIM[song.sel & 3u];
+    return v->note[j] != m ? VC_SPICE : m != s->note[j] || ((v->rat ^ s->rat) >> (2u * j) & 3u) ? VC_MUT
+           : note_force(v, j) ? TE_COL[song.sel & 3u] : TE_DIM[song.sel & 3u];
 }
 UI_SMALL static void vary_roll(track_t *t)
 {
@@ -963,36 +964,46 @@ UI_SMALL static void vary_roll(track_t *t)
             dh = (YB - Y0) / (int32_t)rows > 16 ? 16 : (YB - Y0) / (int32_t)rows;
             for (r = -4; r <= 18; r++) {
                 const dstep_t *s;
-                dstep_t v;
+                dstep_t v, mm;
                 int32_t cx;
                 if (!vary_cell(t, r, &idx, &pass, &x))
                     continue;
                 s = &t->dstep[idx];
+                vary_dmut(t, idx, &mm);
                 if (!vary_dbuild(t, idx, pass, &v))
-                    v = *s;
+                    v = mm;
                 cx = x + VR_CW / 2;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    int32_t cy = Y0 + (int32_t)row[l] * dh + dh / 2, sz;
-                    uint32_t lv, lv0;
-                    if (!((dstep_mask(s) >> l) & 1u) || cx < VR_X0)
+                    int32_t cy = Y0 + (int32_t)row[l] * dh + dh / 2, sz, k;
+                    uint32_t lv, lvm, ins = (uint32_t)dstep_has(s, l), inm = (uint32_t)dstep_has(&mm, l), rt, rt0;
+                    uint16_t col, xc;
+                    if ((!ins && !inm) || cx < VR_X0 || !((used >> l) & 1u))
                         continue;
-                    lv0 = dstep_lvl(s, l);
-                    if (!((dstep_mask(&v) >> l) & 1u)) {   /* SPICE skips it: its outline, a red x */
-                        sz = 7;
+                    if (!inm || !dstep_has(&v, l)) {  /* gone: its outline, an x (violet: MUTATE took it, red: SPICE) */
+                        xc = !inm ? VC_MUT : VC_SPICE;
                         cv_rect(cx - 3, cy - 3, 7, 1, C_GRAY), cv_rect(cx - 3, cy + 3, 7, 1, C_GRAY);
                         cv_rect(cx - 3, cy - 3, 1, 7, C_GRAY), cv_rect(cx + 3, cy - 3, 1, 7, C_GRAY);
-                        cv_line(cx - 3, cy - 3, cx + 3, cy + 3, VC_SPICE), cv_line(cx - 3, cy + 3, cx + 3, cy - 3, VC_SPICE);
+                        cv_line(cx - 3, cy - 3, cx + 3, cy + 3, xc), cv_line(cx - 3, cy + 3, cx + 3, cy - 3, xc);
                         continue;
                     }
                     lv = dstep_lvl(&v, l);
+                    lvm = dstep_lvl(&mm, l);
                     sz = lv == LV_GHOST ? 3 : lv == LV_SOFT ? 5 : lv == LV_HARD ? 9 : 7;
                     if (sz > dh - 2)
                         sz = dh - 2 < 2 ? 2 : dh - 2;
-                    if (lv != lv0)                    /* SPICE moved its level: red in a white frame (the drum track is orange) */
+                    col = !ins ? VC_MUT                                   /* MUTATE added it */
+                        : lv != lvm ? VC_SPICE                            /* SPICE moved its level */
+                        : lvm != dstep_lvl(s, l) ? VC_MUT                 /* MUTATE did */
+                        : lv == LV_GHOST ? cd : c;
+                    if (col == VC_SPICE || col == VC_MUT)               /* changed: in a white frame (the track is orange) */
                         cv_rect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2, C_WHITE);
-                    cv_rect(cx - sz / 2, cy - sz / 2, sz, sz, lv != lv0 ? VC_SPICE : lv == LV_GHOST ? cd : c);
-                    if (lv == LV_SOFT && lv == lv0 && sz > 3)
+                    cv_rect(cx - sz / 2, cy - sz / 2, sz, sz, col);
+                    if (lv == LV_SOFT && col == c && sz > 3)
                         cv_rect(cx - sz / 2 + 1, cy - sz / 2 + 1, sz - 2, sz - 2, C_BLACK);
+                    rt = dstep_rat(&v, l);                              /* a ratchet: a dot a hit, over it */
+                    rt0 = ins ? dstep_rat(s, l) : 0u;
+                    for (k = 0; k <= (int32_t)rt && rt; k++)
+                        cv_rect(cx - 3 * (int32_t)rt / 2 + 3 * k - 1, cy - sz / 2 - 4, 2, 2, rt != rt0 ? VC_MUT : C_WHITE);
                 }
             }
         }
@@ -1046,6 +1057,14 @@ UI_SMALL static void vary_roll(track_t *t)
                         cv_line(xa + 3, y0 + rh / 2, xa + 3, y1 + rh / 2, col);
                 }
                 cv_rect(xl, y1, xe - xl, rh - 1, col);
+                {                                     /* a ratchet: the bar cut into its hits */
+                    int32_t rt = (int32_t)((v.rat >> (2u * j)) & 3u), h, gx;
+                    for (h = 1; h <= rt; h++) {
+                        gx = xa + (xe - xa) * h / (rt + 1);
+                        if (gx > xl && gx < xe - 1)
+                            cv_rect(gx, y1, 1, rh - 1, C_BLACK);
+                    }
+                }
                 if (f == 1u && rh > 4 && xe - xl > 2)  /* SOFT: hollow (NOTES) */
                     cv_rect(xl + 1, y1 + 1, xe - xl - 2, rh - 3, C_BLACK);
                 if (f == 4u)                          /* ACC: a white cap */
@@ -1078,10 +1097,12 @@ UI_SMALL static void vary_vel_lane(track_t *t, int32_t yb, int32_t h)
             const dstep_t *s = &t->dstep[idx];
             dstep_t v;
             uint32_t l0 = 0, l1 = 0;
-            if (!dstep_mask(s))
+            dstep_t mm;
+            vary_dmut(t, idx, &mm);
+            if (!dstep_mask(s) && !dstep_mask(&mm))
                 continue;
             if (!vary_dbuild(t, idx, pass, &v))
-                v = *s;
+                v = mm;
             for (l = 0; l < DRUM_LANES; l++) {
                 if ((dstep_mask(s) >> l) & 1u) {
                     uint32_t a = lvl_vel(dstep_lvl(s, l), 100);
@@ -1096,8 +1117,13 @@ UI_SMALL static void vary_vel_lane(track_t *t, int32_t yb, int32_t h)
             if (!skip) {
                 uint32_t lv = dstep_lvl(&v, l1);
                 f = lv == LV_GHOST ? 0u : lv == LV_SOFT ? 1u : lv == LV_HARD ? 3u : 2u;
-                frame = v1 != v0 || lv != dstep_lvl(s, l0);   /* (the drum roll's: red in a white frame) */
-                col = frame ? VC_SPICE : f ? c : cd;
+                col = !dstep_has(s, l1) ? VC_MUT                 /* (the drum roll's colours, in a white frame) */
+                    : lv != dstep_lvl(&mm, l1) ? VC_SPICE
+                    : dstep_lvl(&mm, l1) != dstep_lvl(s, l1) ? VC_MUT
+                    : f ? c : cd;
+                frame = col == VC_SPICE || col == VC_MUT || v1 != v0;
+                if (frame && col != VC_MUT && col != VC_SPICE)
+                    col = VC_SPICE;
             }
         } else {
             const step_t *s = &t->step[idx];
@@ -1467,10 +1493,6 @@ UI_SMALL static void draw_columns(void)
         }
         if (!d || !d->label || d->label[0] == '-') {
             draw_column(c, "", "", "", C_HI, -1, ICON_AUTO);
-            continue;
-        }
-        if (cur_page()->scope == SC_TRACK && cur_page()->id[c] == P_SMUT && is_drum(TSEL)) {   /* fm1: greyed */
-            draw_column(c, d->label, "--", "", C_DIM, -1, ICON_AUTO);
             continue;
         }
         if (cur_page()->id[c] == G_INFO && cur_page()->scope == SC_GLOBAL && !usb.config) {   /* not connected: the

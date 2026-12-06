@@ -507,10 +507,6 @@ UI_SMALL static void edit_param(uint32_t slot, int32_t steps)
         step_edit(slot, steps);
         return;
     }
-    if (pg->scope == SC_TRACK && id == P_SMUT && is_drum(TSEL)) {   /* fm1: no notes to mutate */
-        ui_message("MUTATE: NO EFFECT");
-        return;
-    }
     if (pg->scope == SC_TRK) {
         tracks_edit(slot, steps);
         return;
@@ -788,8 +784,11 @@ UI_SMALL static void layer_tap(uint32_t layer)
         break;
     case LY_ERASE:
     case LY_STEP:
-        if (on_drum_page()) {                             /* DRUMS: GRID -> KIT -> SOUND (2.7) */
-            drum_page = (uint8_t)((drum_page + 1u) % 3u);
+        if (on_drum_page()) {                             /* DRUMS: GRID -> KIT -> SOUND (2.7) -> VARY (fm1) */
+            if (layer == LY_STEP)
+                drum_seq_next();
+            else
+                drum_page = (uint8_t)((drum_page + 1u) % 3u);
             ui.force = 1;
             break;
         }
