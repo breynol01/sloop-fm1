@@ -64,8 +64,11 @@ int main(void)
     bad += check("UP_PUT parses", up_parse(a, n, &r, &slot) == 0 && slot == 5u && r.engine == 2u &&
                                       up_valid(&r) && !memcmp(r.name, "Bass One", 8) && !r.name[8]);
     ok = 1;
-    for (i = 0; i < P_COUNT; i++)
+    for (i = 0; i < P_SDIR; i++)                 /* (fm1: SEQ > VARY, the pattern's, is not stored: np = P_COUNT - 4) */
         ok &= r.p[i] == (int16_t)(-40 + (int32_t)i);
+    for (i = 0; i < 8u; i++)
+        ok &= r.p[P_SDIR + i] == (int16_t)(-40 + (int32_t)(P_E0 + i));
+    ok &= r.np == P_COUNT - 4u;
     bad += check("UP_PUT values (negative v14 too)", ok);
     bad += check("pattern: rest drops flags, tie has no note",
                  r.note[0] == 0 && r.flags[0] == 0 && r.note[1] == 41 && r.flags[1] == 1 && r.note[3] == 0 &&
@@ -140,7 +143,7 @@ int main(void)
         r.p[i] = (int16_t)(2000 + i);
     up_params(&r, v, def);
     ok = P_SLCR == 45 && P_SLDEPTH + 1 == P_CHORD && P_CHORD == 49 && P_TFLT == 50 && P_VLEAD == 52 && P_ITYPE == 53 &&
-         P_E0 == 63;
+         P_SDIR == 63 && P_E0 == 67;   /* (fm1: VARY's four at 63..66) */
     for (i = 0; i < 45u; i++)
         ok &= v[i] == (int16_t)(2000 + i);
     for (i = P_SLCR; i < P_E0; i++)

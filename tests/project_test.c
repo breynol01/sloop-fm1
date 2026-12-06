@@ -118,6 +118,7 @@ int main(void)
     static project_v5_t v5;
     static union {
         project_t v6;
+        project_v6_t f6;
         project_v5_t v5;
         project_v4_t v4;
         project_v3_t v3;
@@ -127,16 +128,18 @@ int main(void)
     uint32_t i, t;
     int bad = 0, ok;
 
-    bad += check("layout: P_CHORD, P_TFLT, P_STRUM, P_VLEAD, then the ten of 2.6 just before P_E0 (63), P_COUNT = format 5's + 10",
+    bad += check("layout: P_CHORD, P_TFLT, P_STRUM, P_VLEAD, the ten of 2.6, VARY's four (fm1) just before P_E0 (67), P_COUNT = format 5's + 14",
                  P_CHORD + 1 == P_TFLT && P_TFLT + 1 == P_STRUM && P_STRUM + 1 == P_VLEAD && P_VLEAD + 1 == P_ITYPE &&
-                 P_LPOL + 1 == P_E0 && P_E0 == 63 && P_COUNT == PROJ_NP_V5 + 10u && PROJ_NP_V5 == PROJ_NP_V4 + 3u &&
+                 P_LPOL + 1 == P_SDIR && P_SMUT + 1 == P_E0 && P_E0 == 67 && P_COUNT == PROJ_NP_V5 + 14u &&
+                 PROJ_NP_V5 == PROJ_NP_V4 + 3u &&
                  PROJ_NP_V4 == PROJ_NP_V3 + 1u && P_SLDEPTH + 1 == P_CHORD);
-    bad += check("format 6 fits one flash object (3816 of 3840 bytes); 4 slots fit .noinit (with panel, settings, dbg, bootguard)",
-                 sizeof(project_t) <= 3840u && 4u * sizeof(project_t) <= 0x3D50u - 256u && sizeof(project_t) == 3816u);
+    bad += check("format 7 (fm1) fits one flash object (format 6's 3816 + 4 bytes a track, of 3840); 4 slots fit .noinit (with panel, settings, dbg, bootguard)",
+                 sizeof(project_t) <= 3840u && 4u * sizeof(project_t) <= 0x3D50u - 256u &&
+                 sizeof(project_v6_t) == 3816u && sizeof(project_t) == 3816u + 4u * NTRK);
     {   /* every 2.6 parameter's range fits its byte */
         uint32_t k, fits = 1;
         for (k = P_ITYPE; k < P_E0; k++) fits &= TP[k].min >= 0 && TP[k].max <= 255;
-        bad += check("format 6: the 2.6 parameters fit a byte each (0..255)", fits);
+        bad += check("format 6/7: the 2.6 and VARY parameters fit a byte each (0..255)", fits);
     }
 
     /* format 3 (SLOOP 1.x) */
@@ -313,6 +316,55 @@ int main(void)
                  q2.t[0].lock[1].val == 100 && q2.t[2].lock[23].step == 63 && q2.t[2].p[P_TFLT] == -30 &&
                  pt_get(&q2.t[1], P_ITYPE) == 4 && pt_get(&q2.t[1], P_IMIX) == 90 && pt_get(&q2.t[TRK_DRUM], P_ITYPE) == 2 &&
                  pt_get(&q2.t[0], P_LSYNC) == 5 && pt_get(&q2.t[0], P_ESYNC) == 1 && pt_get(&q2.t[0], P_FTYPE) == 2);
+
+    /* fm1: a FUN6 image (SLOOP 2.6 .. 2.8.5, as stored) -> FUN7: everything kept, SEQ > VARY at its defaults (FWD),
+     * a lock on P_E0.. moved with it (format 6's 63.. -> 67..) */
+    {
+        static project_v6_t f6;
+        memset(&f6, 0, sizeof f6);
+        f6.magic = 0x46554E36u;
+        f6.size = sizeof f6;
+        memcpy(f6.g, q.g, sizeof f6.g);
+        f6.sel = 3, f6.drdly = 44, f6.rsv[0] = 0x81, f6.rsv[1] = 7;
+        for (t = 0; t < NTRK; t++) {
+            for (i = 0; i < PROJ_NC6; i++)
+                f6.t[t].p[i] = (int16_t)(t * 10 + i);
+            for (i = 0; i < 8u; i++)
+                f6.t[t].e[i] = (int16_t)(200 + t * 10 + i);
+            for (i = 0; i < PROJ_NX6; i++)
+                f6.t[t].x[i] = (uint8_t)(t + i + 1);
+            f6.t[t].engine = (uint8_t)t, f6.t[t].preset = (uint8_t)(5 + t);
+            memcpy(f6.t[t].step, q.t[t].step, sizeof f6.t[t].step);
+            for (i = 0; i < NSTEP; i++)
+                f6.t[t].mf[i] = (uint8_t)(i * 3 + t);
+            for (i = 0; i < NLOCK; i++)
+                f6.t[t].lock[i].step = LOCK_FREE;
+        }
+        f6.t[1].lock[0].step = 3, f6.t[1].lock[0].param = 63 + 2, f6.t[1].lock[0].val = 9;   /* format 6's P_E2 */
+        f6.t[1].lock[1].step = 4, f6.t[1].lock[1].param = P_DIST, f6.t[1].lock[1].val = 100;
+        f6.sum = proj_hash(&f6, sizeof f6 - 4u);
+        memcpy(&buf, &f6, sizeof f6);
+        ok = proj_import(&q2, &buf, (int)sizeof f6) && proj_ok(&q2) && q2.magic == PROJ_MAGIC && q2.sel == 3 &&
+             q2.drdly == 44 && q2.rsv[0] == 0x81 && q2.rsv[1] == 7 && !memcmp(q2.g, f6.g, sizeof q2.g);
+        for (t = 0; t < NTRK; t++) {
+            for (i = 0; i < PROJ_NC6; i++)
+                ok &= pt_get(&q2.t[t], i) == (int16_t)(t * 10 + i);
+            for (i = 0; i < PROJ_NX6; i++)
+                ok &= pt_get(&q2.t[t], P_ITYPE + i) == (int16_t)(t + i + 1);
+            for (i = P_SDIR; i <= P_SMUT; i++)
+                ok &= pt_get(&q2.t[t], i) == TP[i].def;
+            for (i = 0; i < 8u; i++)
+                ok &= pt_get(&q2.t[t], P_E0 + i) == (int16_t)(200 + t * 10 + i);
+            ok &= q2.t[t].engine == t && q2.t[t].preset == 5 + t && !memcmp(q2.t[t].step, f6.t[t].step, sizeof f6.t[t].step) &&
+                  !memcmp(q2.t[t].mf, f6.t[t].mf, sizeof f6.t[t].mf);
+        }
+        ok &= q2.t[1].lock[0].param == P_E2 && q2.t[1].lock[0].val == 9 && q2.t[1].lock[1].param == P_DIST &&
+              q2.t[1].lock[2].step == LOCK_FREE && TP[P_SDIR].def == 0;
+        bad += check("FUN6 -> FUN7 (fm1): everything kept, VARY at its defaults (DIR FWD), a lock on E3 moved with it", ok);
+        f6.t[2].mf[1] ^= 1;
+        memcpy(&buf, &f6, sizeof f6);
+        bad += check("FUN6 with a bad checksum: refused", !proj_import(&q2, &buf, (int)sizeof f6));
+    }
 
     /* damaged / wrong size */
     v2.t[1].p[3]++;
