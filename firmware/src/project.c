@@ -351,6 +351,7 @@ UI_SMALL static int proj_from_v6(project_t *q, const project_v6_t *v6, int n)
         memcpy(d->p, s->p, sizeof d->p);
         memcpy(d->e, s->e, sizeof d->e);
         memcpy(d->x, s->x, sizeof s->x);
+        d->x[P_SCHANCE - P_ITYPE] = 127;              /* fm1: CHANCE's default (100 %) */
         d->engine = s->engine;
         d->preset = s->preset;
         memcpy(d->step, s->step, sizeof d->step);

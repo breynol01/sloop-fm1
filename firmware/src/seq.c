@@ -165,6 +165,10 @@ static uint32_t layer_now(void)
  * events of lk_q, ui_studio.c grid_key) and play nothing */
 #define KB_GRID LY_COUNT
 static volatile uint8_t kb_grid;
+/* fm1: SEQ > VARY shown (the UI sets it every frame): with no layer, the two lowest keys (F3, F#3) are DICE and LOCK
+ * (KB_VARY events of lk_q, ui_input.c) and play nothing; the others play */
+#define KB_VARY (LY_COUNT + 1)
+static volatile uint8_t kb_vary;
 /* the keys of the layers the UI handles (steps, key, mix): key k down / up, in order */
 #define LKQ 16u
 static volatile uint16_t lk_q[LKQ];
@@ -2254,6 +2258,12 @@ static void key_down(uint32_t k)
     default:
         break;
     }
+    if (layer == LY_PLAY && kb_vary && k < 2u) {      /* fm1: SEQ > VARY: F3 DICE, F#3 LOCK */
+        kb_kind[k] = KS_UI;
+        kb_nt[k][0] = (uint8_t)KB_VARY;
+        lk_push(KB_VARY, k, 1);
+        return;
+    }
     if (is_drum(t) && layer == LY_PLAY && kb_grid) {   /* the DRUMS grid page: a step key */
         kb_kind[k] = KS_UI;
         kb_nt[k][0] = (uint8_t)KB_GRID;
@@ -2650,9 +2660,177 @@ static uint32_t step_vel(const step_t *s, uint32_t i)
  * step makes this one legato with a glide (acid style). skip: bit k = note k already sounds
  * from live recording (not triggered, not released here). len: the step's length (units). */
 static uint32_t seq_order(track_t *t, uint32_t n, uint32_t len);   /* fm1: play direction (below) */
+static uint32_t dir_hash(uint32_t a, uint32_t b);
+
+/* ------------------------------------------------- fm1: SEQ > VARY --- */
+/* SPICE / DICE / CHANCE / MUTATE / LOCK (fm1-lab SPEC 7, after the MiniFreak and the BeatStep Pro). Playback only: the
+ * stored steps never change until LOCK. Each step fires from a varied copy:
+ *   DICE: a seed per track; per step it fixes a skip, an octave, a velocity and a gate offset (the same until the next DICE)
+ *   SPICE: how much of it plays (0: the step as stored); CHANCE: how often a step takes it, rolled again every pass
+ *   MUTATE: once a pass, MiniFreak's mutation of a copy of the notes, building on itself, kept in the track's key
+ * Recording plays the steps as stored (a note lands where it is heard, as DIR's FWD). */
+static uint32_t vary_seed[NTRK];                  /* DICE: the roll; 0 = none yet (PLAY rolls one) */
+static uint8_t vary_gate[NTRK] = {128u, 128u, 128u, 128u};   /* the playing step's gate, x / 128 */
+static uint8_t vary_on[NTRK];                     /* the playing step is vary_cur (its ratchets play it too) */
+static union { step_t s; dstep_t d; } vary_cur[NTRK];
+static uint8_t mut_note[NPART][NSTEP][4];         /* MUTATE: the notes now */
+static uint8_t mut_base[NPART][NSTEP][4];         /* ... and the stored notes they came from (an edit starts again) */
+static uint8_t mut_live[NPART];
+static int vary_plain(const track_t *t)
+{
+    return ((song.rec >> trk_index(t)) & 1u) || (ft_on && ft_trk == trk_index(t));
+}
+static int vary_chance(const track_t *t, uint32_t idx, uint32_t pass)   /* this pass, this step takes its variation */
+{
+    uint32_t c = (uint32_t)t->p[P_SCHANCE];
+    return c >= 127u || ((dir_hash(vary_seed[trk_index(t)] ^ (pass * 0x2545F491u), idx) >> 9) & 127u) < c;
+}
+static int key_has(const track_t *t, int32_t m)
+{
+    return !t->p[P_SCALE] || ((scale_mask(t) >> (uint32_t)((m - t->p[P_ROOT] + 120) % 12)) & 1u);
+}
+static int32_t key_snap(const track_t *t, int32_t m)   /* the nearest note of the track's key (ROOT, SCALE) */
+{
+    int32_t d;
+    for (d = 0; d < 7; d++) {
+        if (key_has(t, m + d))
+            return m + d;
+        if (key_has(t, m - d))
+            return m - d;
+    }
+    return m;
+}
+/* the step idx of synth track t as it plays this pass: *v filled and 1, else 0 (as stored); *gate: x / 128 */
+static int vary_build(track_t *t, uint32_t idx, uint32_t pass, step_t *v, uint32_t *gate)
+{
+    uint32_t tr = trk_index(t), spice = (uint32_t)t->p[P_SPICE], j;
+    const step_t *s = &t->step[idx % NSTEP];
+    int mut = tr < NPART && mut_live[tr] && t->p[P_SMUT] > 0;
+    *gate = 128u;
+    if (vary_plain(t) || (!mut && !spice) || s->time != ST_NOTE || !s->n)
+        return 0;
+    *v = *s;
+    if (mut)
+        for (j = 0; j < s->n && j < 4u; j++)
+            if (mut_base[tr][idx % NSTEP][j] == s->note[j])
+                v->note[j] = mut_note[tr][idx % NSTEP][j];
+    if (spice && vary_chance(t, idx, pass)) {
+        uint32_t h = dir_hash(vary_seed[tr], idx), h2 = dir_hash(h, 0x51CEu);
+        int32_t vel = s->vel ? s->vel : 96, g;
+        if ((h & 127u) < spice / 4u) {                /* skip: 1 in 4 at most */
+            v->time = ST_REST;
+            v->n = 0;
+            return 1;
+        }
+        if (((h >> 7) & 127u) < spice / 3u) {         /* an octave up or down: 1 in 3 at most */
+            int32_t d = (h >> 14) & 1u ? 12 : -12;
+            for (j = 0; j < v->n; j++)
+                if ((int32_t)v->note[j] + d >= 12 && (int32_t)v->note[j] + d <= 120)
+                    v->note[j] = (uint8_t)(v->note[j] + d);
+        }
+        vel += ((int32_t)(h2 & 255u) - 128) * (int32_t)spice / 340;   /* velocity: +-48 at most */
+        v->vel = (uint8_t)clamp(vel, 1, 127);
+        g = 128 + ((int32_t)((h2 >> 8) & 255u) - 128) * (int32_t)spice / 169;   /* gate: x 0.25 .. x 1.75 */
+        *gate = (uint32_t)clamp(g, 32, 224);
+    }
+    return 1;
+}
+/* drum step idx as it plays: SPICE skips hits (never adds one) and moves their levels */
+static int vary_dbuild(track_t *t, uint32_t idx, uint32_t pass, dstep_t *v)
+{
+    uint32_t tr = trk_index(t), spice = (uint32_t)t->p[P_SPICE], m, l;
+    const dstep_t *s = &t->dstep[idx % NSTEP];
+    if (vary_plain(t) || !spice || !dstep_mask(s) || !vary_chance(t, idx, pass))
+        return 0;
+    *v = *s;
+    for (m = dstep_mask(s), l = 0; m; l++, m >>= 1) {
+        uint32_t h = dir_hash(vary_seed[tr], idx * 16u + l), sh = (l & 3u) * 2u;
+        if (!(m & 1u))
+            continue;
+        if ((h & 127u) < spice / 4u)
+            v->on[l >> 3] &= (uint8_t)~(1u << (l & 7u));
+        else if (((h >> 7) & 127u) < spice / 2u)
+            v->lvl[(l >> 2) & 3u] = (uint8_t)((v->lvl[(l >> 2) & 3u] & ~(3u << sh)) | ((h >> 14) & 3u) << sh);
+    }
+    return 1;
+}
+/* MUTATE, once a pass (MiniFreak): each note 75 % stays, 5 % a fifth up, 5 % a fourth down, 5 % an octave up, 5 % down,
+ * 3 % swaps with the next step's, 2 % with the one after; under 100 % the changes are that much rarer. In key. */
+static void mutate_pass(track_t *t, uint32_t len)
+{
+    uint32_t tr = trk_index(t), amt = (uint32_t)t->p[P_SMUT], i, j;
+    if (tr >= NPART || vary_plain(t))
+        return;
+    if (!amt) {
+        mut_live[tr] = 0;
+        return;
+    }
+    for (i = 0; i < NSTEP; i++)                       /* new, or a step edited since: from the stored notes */
+        if (!mut_live[tr] || memcmp(mut_base[tr][i], t->step[i].note, 4)) {
+            memcpy(mut_base[tr][i], t->step[i].note, 4);
+            memcpy(mut_note[tr][i], t->step[i].note, 4);
+        }
+    mut_live[tr] = 1;
+    for (i = 0; i < len && i < NSTEP; i++) {
+        const step_t *s = &t->step[i];
+        if (s->time != ST_NOTE)
+            continue;
+        for (j = 0; j < s->n && j < 4u; j++) {
+            uint32_t r = rng() % 12700u, q, k;
+            int32_t m = mut_note[tr][i][j], nm = m;
+            if (r >= 100u * amt)
+                continue;
+            q = r / amt;                              /* 0..99, the table at 100 % */
+            if (q < 75u)
+                continue;
+            if (q < 80u) nm = key_snap(t, m + 7);
+            else if (q < 85u) nm = key_snap(t, m - 5);
+            else if (q < 90u) nm = m + 12;
+            else if (q < 95u) nm = m - 12;
+            else {
+                k = (i + (q < 98u ? 1u : 2u)) % len;
+                if (k != i && t->step[k].time == ST_NOTE && t->step[k].n > j) {
+                    uint8_t x = mut_note[tr][k][j];
+                    mut_note[tr][k][j] = (uint8_t)m;
+                    mut_note[tr][i][j] = x;
+                }
+                continue;
+            }
+            if (nm >= 12 && nm <= 120)
+                mut_note[tr][i][j] = (uint8_t)nm;
+        }
+    }
+}
+static void vary_dice(track_t *t)                 /* DICE: a new variation */
+{
+    vary_seed[trk_index(t)] = rng() | 1u;
+}
+/* LOCK: what plays now becomes the pattern (one undo); SPICE and MUTATE start again from it (a new roll) */
+UI_SMALL static void vary_lock(track_t *t)
+{
+    uint32_t len = trk_len(t), tr = trk_index(t), i, g;
+    undo_mark(t, (undo_sess += 4u) | 3u);
+    fm1_irq_off();
+    for (i = 0; i < len && i < NSTEP; i++) {
+        if (is_drum(t)) {
+            dstep_t d;
+            if (vary_dbuild(t, i, t->pass, &d))
+                t->dstep[i] = d;
+        } else {
+            step_t v;
+            if (vary_build(t, i, t->pass, &v, &g))
+                t->step[i] = v;
+        }
+    }
+    if (tr < NPART)
+        mut_live[tr] = 0;
+    vary_dice(t);
+    fm1_irq_on();
+}
+
 static void seq_step(track_t *t, const step_t *s, uint32_t slen, uint32_t skip)
 {
-    uint32_t i, j, gate = slen * (uint32_t)t->p[P_SGATE] / 128u;
+    uint32_t i, j, gate = slen * (uint32_t)t->p[P_SGATE] / 128u * vary_gate[trk_index(t)] / 128u;   /* (fm1: SPICE's gate) */
     uint32_t slide_in = t->seq_hold && t->seq_n;
     const step_t *nx = &t->step[seq_order(t, t->seq_abs + 1u, trk_len(t))];   /* (fm1: the next step by DIR) */
     uint32_t next_tie = nx->time == ST_TIE || (nx->time == ST_NOTE && (nx->flags & (SF_CONT_ALL | SF_LEG)));   /* (2.7: notes
@@ -2761,7 +2939,7 @@ static void seq_ratchets(track_t *t, uint32_t into, uint32_t slen)
     if (t->seq_skip)
         return;                                     /* (its condition failed: no hit at all) */
     if (is_drum(t)) {
-        const dstep_t *s = &t->dstep[t->seq_idx % NSTEP];
+        const dstep_t *s = vary_on[trk_index(t)] ? &vary_cur[trk_index(t)].d : &t->dstep[t->seq_idx % NSTEP];   /* (fm1: as varied) */
         uint32_t m = dstep_mask(s) & ~roll_lanes(t) & ~(uint32_t)drum_mute;
         for (i = 0; m; i++, m >>= 1) {
             uint32_t hits = 1u + dstep_rat(s, i), h, done;
@@ -2778,7 +2956,7 @@ static void seq_ratchets(track_t *t, uint32_t into, uint32_t slen)
         return;
     }
     {
-        const step_t *s = &t->step[t->seq_idx % NSTEP];
+        const step_t *s = vary_on[trk_index(t)] ? &vary_cur[trk_index(t)].s : &t->step[t->seq_idx % NSTEP];   /* (fm1: as varied) */
         if (s->time != ST_NOTE || !s->rat)
             return;
         for (i = 0; i < s->n; i++) {
@@ -2792,7 +2970,7 @@ static void seq_ratchets(track_t *t, uint32_t into, uint32_t slen)
                 trk_note_off(t, s->note[i]);
                 trk_note_on(t, s->note[i], step_vel(s, i));
                 seq_out_on(t, s->note[i], step_vel(s, i));
-                t->seq_off = slen / hits * (uint32_t)t->p[P_SGATE] / 128u;
+                t->seq_off = slen / hits * (uint32_t)t->p[P_SGATE] / 128u * vary_gate[trk_index(t)] / 128u;
                 for (j = 0; j < t->seq_n && t->seq_notes[j] != s->note[i]; j++)
                     ;
                 if (j == t->seq_n && t->seq_n < 4u)
@@ -2901,6 +3079,8 @@ static void seq_tick(track_t *t, uint32_t adv)
     }
     if (t->seq_abs == SEQ_NONE) {                    /* PLAY: the step the grid is in (nudged late: once there) */
         t->dir_seed = rng();                         /* fm1: a new random order for this run */
+        if (!vary_seed[trk_index(t)])
+            vary_dice(t);                            /* (fm1 VARY: a first roll; it stays until DICE) */
         t->dir_pp = 0;
         t->wk_n = SEQ_NONE;                          /* (WALK starts where the grid is) */
         nabs = abs;
@@ -2925,8 +3105,13 @@ static void seq_tick(track_t *t, uint32_t adv)
         t->seq_idx = (uint16_t)idx;
         t->rat_done[0] = t->rat_done[1] = t->rat_done[2] = t->rat_done[3] = 0;
         t->rat_lanes = 0;
-        if (!(nabs % len))
+        if (!(nabs % len)) {
             t->pass++;                               /* a new pass of the loop (recording: one undo) */
+            if (!is_drum(t))
+                mutate_pass(t, len);                 /* fm1: MUTATE builds on itself, once a pass */
+        }
+        vary_on[trk_index(t)] = 0;
+        vary_gate[trk_index(t)] = 128u;
         if (erasing(t))
             erase_step(t, idx);                      /* EDIT + key held: gone as it passes */
         t->seq_skip = (uint8_t)!step_plays(t, idx);
@@ -2942,9 +3127,14 @@ static void seq_tick(track_t *t, uint32_t adv)
             }
         } else if (is_drum(t)) {
             uint32_t skip = t->rskip_abs == nabs ? t->rskip_lanes : 0u;
+            const dstep_t *ds = &t->dstep[idx];
             lock_step(t, idx);                       /* its parameter locks, before the block renders */
             t->rskip_lanes = 0;
-            drum_step(t, &t->dstep[idx], skip);
+            if (vary_dbuild(t, idx, t->pass, &vary_cur[trk_index(t)].d)) {
+                vary_on[trk_index(t)] = 1;           /* fm1: SPICE */
+                ds = &vary_cur[trk_index(t)].d;
+            }
+            drum_step(t, ds, skip);
         } else {
             const step_t *s = &t->step[idx];
             uint32_t skip = 0, i, k;
@@ -2956,6 +3146,14 @@ static void seq_tick(track_t *t, uint32_t adv)
                         if (s->note[i] == t->rskip[k])
                             skip |= 1u << i;
             t->rskip_n = 0;
+            {
+                uint32_t g;
+                if (vary_build(t, idx, t->pass, &vary_cur[trk_index(t)].s, &g)) {
+                    vary_on[trk_index(t)] = 1;       /* fm1: SPICE / MUTATE */
+                    vary_gate[trk_index(t)] = (uint8_t)g;
+                    s = &vary_cur[trk_index(t)].s;
+                }
+            }
             seq_step(t, s, slen, skip);
         }
     }

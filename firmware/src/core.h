@@ -72,7 +72,7 @@ enum {                          /* per-track parameters */
     P_LSYNC, P_LTRIG, P_LPOL,                  /* LFO 2: SYNC to the tempo, TRIG (NOTE / FREE), POL (BI / UNI) (voice.c) */
     /* fm1 (Benjamin's firmware, SPEC.md section 7): SEQ > VARY. Projects (format 7) keep them in a byte each */
     P_SDIR,                                    /* play direction: FWD BWD PING PING+ RND SHUF WALK (seq.c seq_order) */
-    P_SPICE, P_SCHANCE, P_SMUT,                /* SPICE, CHANCE, MUTATE: reserved, not used yet */
+    P_SPICE, P_SCHANCE, P_SMUT,                /* SPICE, CHANCE, MUTATE (seq.c, SEQ > VARY) */
     P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_E7,
     P_COUNT
 };
