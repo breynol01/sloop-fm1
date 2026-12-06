@@ -2649,11 +2649,12 @@ static uint32_t step_vel(const step_t *s, uint32_t i)
 /* play one synth step: TIE extends, REST releases, NOTE (re)triggers; a SLIDE on the previous
  * step makes this one legato with a glide (acid style). skip: bit k = note k already sounds
  * from live recording (not triggered, not released here). len: the step's length (units). */
+static uint32_t seq_order(track_t *t, uint32_t n, uint32_t len);   /* fm1: play direction (below) */
 static void seq_step(track_t *t, const step_t *s, uint32_t slen, uint32_t skip)
 {
     uint32_t i, j, gate = slen * (uint32_t)t->p[P_SGATE] / 128u;
     uint32_t slide_in = t->seq_hold && t->seq_n;
-    const step_t *nx = &t->step[(t->seq_idx + 1u) % trk_len(t)];
+    const step_t *nx = &t->step[seq_order(t, t->seq_abs + 1u, trk_len(t))];   /* (fm1: the next step by DIR) */
     uint32_t next_tie = nx->time == ST_TIE || (nx->time == ST_NOTE && (nx->flags & (SF_CONT_ALL | SF_LEG)));   /* (2.7: notes
                                                      * going on into the next step: held to it, it says which end;
                                                      * 2.7.2: a legato note next: held to it) */
@@ -2803,9 +2804,73 @@ static void seq_ratchets(track_t *t, uint32_t into, uint32_t slen)
 
 /* the nudge of grid step abs of track t, in units of a step slen long: where in its own step it fires
  * (micro >= 0), or how far before its step (micro < 0, as a negative number) */
-static int32_t micro_units(const track_t *t, uint32_t abs, uint32_t slen)
+
+/* fm1: play direction (P_SDIR, SEQ > VARY; SPEC.md section 6). The step the n-th step of the run plays, n being the
+ * transport grid's step count (seq_abs). FWD is SLOOP's own order (n % len). The random ones are a hash of
+ * (dir_seed, n): asked again for the same n they answer the same, so the nudge timing and seq_step's look-ahead
+ * see the step that will play. Integer only; 32-bit % as the rest of the sequencer. */
+enum { SD_FWD, SD_BWD, SD_PING, SD_PINGE, SD_RND, SD_SHUF, SD_WALK };
+static uint32_t dir_hash(uint32_t a, uint32_t b)
 {
-    int32_t m = t->micro[abs % trk_len(t) % NSTEP];
+    uint32_t h = a ^ (b * 0x9E3779B9u);
+    h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
+    return h;
+}
+/* WALK, KeyStep Pro style: 50 % the next step, 25 % the same again, 25 % the one before (wrapping) */
+static uint32_t walk_next(uint32_t i, uint32_t h, uint32_t len)
+{
+    uint32_t r = (h >> 8) & 3u;
+    return r < 2u ? (i + 1u) % len : r == 2u ? i : (i + len - 1u) % len;
+}
+static uint32_t seq_order(track_t *t, uint32_t n, uint32_t len)
+{
+    uint32_t m = (uint32_t)t->p[P_SDIR], k, cyc;
+    if (len < 2u)
+        return 0;
+    if (((song.rec >> trk_index(t)) & 1u) || (ft_on && ft_trk == trk_index(t)))
+        m = SD_FWD;                                  /* recording: forward, so a note lands where it is heard */
+    switch (m) {
+    case SD_BWD:
+        return len - 1u - n % len;
+    case SD_PING:                                    /* 1 2 3 4 3 2 */
+        cyc = 2u * len - 2u;
+        k = n % cyc;
+        return k < len ? k : cyc - k;
+    case SD_PINGE:                                   /* 1 2 3 4 4 3 2 1 */
+        cyc = 2u * len;
+        k = n % cyc;
+        return k < len ? k : cyc - 1u - k;
+    case SD_RND:
+        return dir_hash(t->dir_seed, n) % len;
+    case SD_SHUF: {                                  /* each step once a pass, a new order each pass */
+        uint32_t pass = n / len, key = (pass * NSTEP + len) + 1u, i;
+        if (t->dir_pp != key) {
+            for (i = 0; i < len; i++)
+                t->dir_perm[i] = (uint8_t)i;
+            for (i = len - 1u; i > 0; i--) {         /* Fisher-Yates */
+                uint32_t j = dir_hash(t->dir_seed ^ pass, i) % (i + 1u);
+                uint8_t x = t->dir_perm[i];
+                t->dir_perm[i] = t->dir_perm[j];
+                t->dir_perm[j] = x;
+            }
+            t->dir_pp = key;
+        }
+        return t->dir_perm[n % len];
+    }
+    case SD_WALK:
+        if (n == t->wk_n)
+            return t->wk_i % len;
+        if (t->wk_n != SEQ_NONE && n == t->wk_n + 1u)
+            return walk_next(t->wk_i % len, dir_hash(t->dir_seed, n), len);
+        return n % len;                              /* (a new run, or the grid jumped: from where the grid is) */
+    default:
+        return n % len;
+    }
+}
+
+static int32_t micro_units(track_t *t, uint32_t abs, uint32_t slen)
+{
+    int32_t m = t->micro[seq_order(t, abs, trk_len(t)) % NSTEP];   /* (fm1: the nudge of the step that plays there) */
     return (int32_t)(slen / 64u) * m;                /* |m| <= 32: fits */
 }
 
@@ -2835,6 +2900,9 @@ static void seq_tick(track_t *t, uint32_t adv)
         t->seq_den = (uint8_t)div;
     }
     if (t->seq_abs == SEQ_NONE) {                    /* PLAY: the step the grid is in (nudged late: once there) */
+        t->dir_seed = rng();                         /* fm1: a new random order for this run */
+        t->dir_pp = 0;
+        t->wk_n = SEQ_NONE;                          /* (WALK starts where the grid is) */
         nabs = abs;
         fire = micro_units(t, nabs, slen) <= (int32_t)into;
     } else {
@@ -2851,11 +2919,13 @@ static void seq_tick(track_t *t, uint32_t adv)
     }
     if (fire) {                                      /* a new step: one a block at most */
         t->seq_abs = nabs;
-        idx = nabs % len;
+        idx = seq_order(t, nabs, len);               /* fm1: by DIR (FWD: nabs % len, as before) */
+        t->wk_n = nabs;
+        t->wk_i = (uint8_t)idx;
         t->seq_idx = (uint16_t)idx;
         t->rat_done[0] = t->rat_done[1] = t->rat_done[2] = t->rat_done[3] = 0;
         t->rat_lanes = 0;
-        if (!idx)
+        if (!(nabs % len))
             t->pass++;                               /* a new pass of the loop (recording: one undo) */
         if (erasing(t))
             erase_step(t, idx);                      /* EDIT + key held: gone as it passes */

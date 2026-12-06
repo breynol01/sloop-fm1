@@ -37,7 +37,20 @@ typedef struct {
     up_rec_t r[UP_PER_BANK];
 } up_bank_t;
 _Static_assert(sizeof(up_rec_t) == 192, "user preset record layout");
-_Static_assert(P_COUNT <= UP_PMAX && P_COUNT < 128, "user preset record: P_COUNT");
+/* fm1: SEQ > VARY (P_SDIR .. P_SMUT) is the pattern's, not the sound's (ui.c param_kept): a record leaves it out, so it
+ * keeps np = P_COUNT - 4 and reads as SLOOP 2.6 .. 2.8.5's records do (up_params: VARY at its defaults) */
+#define UP_NP ((uint32_t)P_COUNT - 4u)
+_Static_assert(P_SMUT + 1 == P_E0 && P_SDIR + 4 == P_E0, "fm1: VARY's four just before P_E0");
+_Static_assert(UP_NP <= UP_PMAX && P_COUNT < 128, "user preset record: P_COUNT");
+UI_SMALL static void up_pack(up_rec_t *r, const int16_t *v)   /* today's P_COUNT values -> the record, VARY left out */
+{
+    uint32_t i;
+    r->np = (uint8_t)UP_NP;
+    for (i = 0; i < (uint32_t)P_SDIR; i++)
+        r->p[i] = v[i];
+    for (i = 0; i < 8u; i++)
+        r->p[P_SDIR + i] = v[P_E0 + i];
+}
 #ifdef UP_HOST
 static up_bank_t up_bank[UP_SLOTS / UP_PER_BANK];
 UI_SMALL static up_rec_t *up_rec(uint32_t k) { return &up_bank[k / UP_PER_BANK].r[k % UP_PER_BANK]; }
@@ -162,11 +175,14 @@ UI_SMALL static int up_parse(const uint8_t *a, uint32_t na, up_rec_t *r, uint32_
     r->used = UP_USED;
     r->ver = UP_VER;
     r->engine = a[1];
-    r->np = P_COUNT;
     for (i = 0; i < n; i++)
         r->name[i] = (char)a[2 + i];
-    for (i = 0; i < P_COUNT; i++, k += 2u)
-        r->p[i] = (int16_t)((int32_t)((a[k] & 127u) | (a[k + 1] & 127u) << 7) - 8192);
+    {
+        int16_t v[P_COUNT];
+        for (i = 0; i < P_COUNT; i++, k += 2u)
+            v[i] = (int16_t)((int32_t)((a[k] & 127u) | (a[k + 1] & 127u) << 7) - 8192);
+        up_pack(r, v);
+    }
     for (i = 0; i < 16u; i++, k += 2u) {
         r->note[i] = a[k];
         r->flags[i] = a[k + 1];
@@ -266,7 +282,6 @@ UI_SMALL static int up_store(uint32_t k, const char *name)
     r.used = UP_USED;
     r.ver = UP_VER;
     r.engine = TSEL->eng_req;
-    r.np = P_COUNT;
     if (name && name[0]) {
         for (i = 0; i < 12u && name[i]; i++)
             r.name[i] = name[i];
@@ -279,8 +294,7 @@ UI_SMALL static int up_store(uint32_t k, const char *name)
         for (i = 0; i < 12u && b[i]; i++)
             r.name[i] = b[i];
     }
-    for (i = 0; i < P_COUNT; i++)
-        r.p[i] = TSEL->p[i];
+    up_pack(&r, TSEL->p);
     up_pat_from(&r, TSEL->step);
     return up_put(k, &r);
 }

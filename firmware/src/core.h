@@ -70,6 +70,9 @@ enum {                          /* per-track parameters */
     P_FTYPE,                                   /* ANALOG's filter TYPE: LP (as before) / BP / HP (eng_analog.c) */
     P_ESYNC,                                   /* ENV SYNC: ATK DEC REL as note values of the tempo (voice.c) */
     P_LSYNC, P_LTRIG, P_LPOL,                  /* LFO 2: SYNC to the tempo, TRIG (NOTE / FREE), POL (BI / UNI) (voice.c) */
+    /* fm1 (Benjamin's firmware, SPEC.md section 7): SEQ > VARY. Projects (format 7) keep them in a byte each */
+    P_SDIR,                                    /* play direction: FWD BWD PING PING+ RND SHUF WALK (seq.c seq_order) */
+    P_SPICE, P_SCHANCE, P_SMUT,                /* SPICE, CHANCE, MUTATE: reserved, not used yet */
     P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_E7,
     P_COUNT
 };
@@ -273,6 +276,13 @@ typedef struct track {
     uint32_t seq_abs;            /* the step of the transport grid last played (seq.c trk_grid), SEQ_NONE */
     int16_t bend, bend_s;        /* 2.6: MIDI pitch bend -8192..8191 (seq.c), and as it glides (voice.c, a block at a time) */
     uint16_t seq_idx;            /* its index in the pattern */
+    /* fm1: play direction (seq.c seq_order). The random modes draw from a hash of (dir_seed, step count), so asking
+     * twice for one step gives the same answer (the nudge and the look-ahead see the step that plays) */
+    uint32_t dir_seed;           /* new at each PLAY */
+    uint32_t dir_pp;             /* SHUF: the pass (and length) dir_perm was drawn for, + 1; 0 = none */
+    uint32_t wk_n;               /* WALK: the step count it last stood at */
+    uint8_t wk_i;                /* ... and the step it stood on */
+    uint8_t dir_perm[NSTEP];     /* SHUF: this pass's order */
     uint8_t seq_den;             /* the DIV it was played on (a DIV change waits for the next step) */
     uint8_t arp_den;             /* the same for the arp's RATE */
     uint8_t seq_notes[4];        /* sounding seq notes */
