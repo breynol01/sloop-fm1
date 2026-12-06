@@ -270,6 +270,28 @@ static void fm6_sync(const track_t *t)
     fm6_eff[tr].ok = 1;
 }
 
+/* fm1: does a step's level (its velocity) change anything on part t? Only through the operators' velocity
+ * sensitivity (FP_KVS, the modulators' with VMOD added, as fm6_sync makes it): none = no (the UI greys the level out).
+ * Main loop: reads the part's patch, not the ISR's copy */
+static int fm6_vel_heard(const track_t *t)
+{
+    uint32_t tr = (uint32_t)(t - trk), k, alg, car;
+    const uint8_t *p;
+    if (tr >= NPART)
+        return 1;
+    p = fm6_patch[tr];
+    alg = t->p[P_E0] >= 1 && t->p[P_E0] <= 32 ? (uint32_t)t->p[P_E0] - 1u : p[FP_ALG] & 31u;
+    car = fm6_carriers(alg);
+    for (k = 0; k < 6u; k++) {
+        int32_t kvs = p[k * FP_OP + FP_KVS] & 7;
+        if (!((car >> k) & 1u))                     /* (patch operator k is fm6_sync's ki = k) */
+            kvs += t->p[P_E0 + 5];
+        if (kvs > 0)
+            return 1;
+    }
+    return 0;
+}
+
 /* --------------------------------------------------------------- voice --- */
 static fm6_part_t *fm6_part_of(track_t *t)
 {

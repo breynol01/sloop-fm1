@@ -334,6 +334,12 @@ UI_SMALL static void note_walk(int32_t dir)
     if (dir < 0 && step_on(&t->step[i]))
         ui.note_k = (uint8_t)(t->step[i].n - 1u);       /* (back: the chord's last note) */
 }
+/* fm1: does a step's level / velocity change anything on track t's sound? No only on an FM6 patch with no velocity
+ * sensitivity (eng_fm6.c fm6_vel_heard); there the level is greyed out ("--") and turning it says so */
+UI_SMALL static int lvl_heard(const track_t *t)
+{
+    return is_drum(t) || ENGINES[t->eng_req % NENGINES] != &ENG_FM6 || fm6_vel_heard(t);
+}
 UI_SMALL static uint32_t note_force(const step_t *st, uint32_t k)   /* 0 GHOST .. 3 HARD, 4 ACC (the step's accent) */
 {
     uint32_t l = (st->lvl >> (2u * k)) & 3u;

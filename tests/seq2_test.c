@@ -342,7 +342,7 @@ static void t_levels(void)
             if (hits[i].note == 36)
                 vh = hits[i].vel;
         }
-        check(vg == 42u && vh == 127u, "... and played at 42 / 127");
+        check(vg == 19u && vh == 127u, "... and played at 19 / 127 (fm1: ghost 19, drums.c lvl_vel)");
     }
 }
 

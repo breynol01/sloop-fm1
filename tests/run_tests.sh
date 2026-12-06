@@ -61,6 +61,8 @@ $CC -O2 -w -Ibuild/gen -Ifirmware/src -Ifirmware/hal -o "$OUT/len_test" tests/le
 run "2.8.3: SEQ > NOTES, LEN under later notes, MONO / STEP FULL, shorter, delete" "$OUT/len_test"
 $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/dir_test" tests/dir_test.c -lm
 run "fm1: SEQ > VARY > DIR, the play direction (FWD BWD PING PING+ RND SHUF WALK)" "$OUT/dir_test"
+$CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/vel_test" tests/vel_test.c -lm
+run "fm1: step levels heard on every preset and kit (GHOST -9 dB or more), FM6 greyed out where it ignores them" "$OUT/vel_test"
 $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/drum_steal_test" tests/drum_steal_test.c -lm
 run "2.8.3: drum voices on a busy beat, every kit: no kick cut by another sound" "$OUT/drum_steal_test"
 $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/chop_attack_test" tests/chop_attack_test.c -lm
