@@ -446,6 +446,11 @@ UI_SMALL static uint32_t graph_signature(void)
     if (pg->graph == GR_SLOTS)                       /* (a checksum over each slot) */
         for (i = 0; i < 4u; i++)
             h ^= (uint32_t)project_used(i) << (20u + i);
+    if (pg->graph == GR_VARY) {                       /* fm1: animated while SPICE or MUTATE is up; the pattern, the pass */
+        uint32_t anim = t->p[P_SPICE] || (t->p[P_SMUT] && !is_drum(t));
+        h ^= (anim ? ui.frame / 2u + 1u : 0u) * 2654435761u + steps_hash(t) + t->pass * 7919u + vary_seed[song.sel % NTRK] * 31u +
+             (song.playing ? t->seq_idx + 1u : 0u) * 104729u;
+    }
     if (pg->graph == GR_STEPS || pg->graph == GR_ROLL) {
         uint32_t ph = song.playing ? t->seq_idx : 0xFFFFu;
         if (pg->graph == GR_ROLL)                    /* (2.7.2 NOTES: the note under edit, the zoom, the sheet) */
@@ -735,6 +740,204 @@ UI_SMALL static void graph_big(void)
     }
 }
 
+
+/* ------------------------------------------------- fm1: SEQ > VARY --- */
+/* The page's picture (240 x 100):
+ *   top left   SPICE as five chilis: lit with the amount, wiggling, flames over them when it is hot
+ *   top right  MUTATE as a double helix: it twists faster with the amount, more of its rungs turn; a flash each pass it mutates
+ *   middle     the pattern as it will play this pass (seq.c vary_build) over the stored one: the stored notes dim, a note
+ *              SPICE moved (an octave) red, one MUTATE moved green, joined to where it was; a skipped step a red x; the rest white;
+ *              the width is the gate, the playhead under it. Drum track: a row per sound, a hit's size its level.
+ *   bottom     the two keys: F3 DICE, F#3 LOCK */
+static const int8_t VSIN[64] = {0, 6, 12, 19, 24, 30, 36, 41, 45, 49, 53, 56, 59, 61, 63, 64, 64, 64, 63, 61, 59, 56, 53, 49, 45, 41, 36, 30, 24, 19, 12, 6, 0, -6, -12, -19, -24, -30, -36, -41, -45, -49, -53, -56, -59, -61, -63, -64, -64, -64, -63, -61, -59, -56, -53, -49, -45, -41, -36, -30, -24, -19, -12, -6};
+#define VC_SPICE RGB(255, 52, 44)                 /* chili red: what SPICE changed */
+#define VC_MUT RGB(60, 230, 120)                   /* green: what MUTATE changed (unchanged: white, any track) */
+static const char *const CHILI[14] = {
+    "....GG...", "...GG....", "..GGGG...", ".RRRRR...", ".RRRRRR..", "..RRRRR..", "..RRRRRR.",
+    "...RRRRR.", "...RRRRR.", "....RRRR.", "....RRRR.", ".....RRR.", "......RR.", ".......R."};
+UI_SMALL static void vary_chili(int32_t x, int32_t y, uint32_t lit, uint32_t hot)   /* lit: 0 off, 1 half, 2 on */
+{
+    uint32_t r, c;
+    uint16_t red = lit == 2u ? (hot ? RGB(255, 40, 30) : RGB(220, 36, 28)) : lit ? RGB(120, 24, 20) : C_LINE;
+    uint16_t grn = lit ? RGB(40, 170, 60) : C_LINE;
+    for (r = 0; r < 14u; r++)
+        for (c = 0; c < 9u; c++)
+            if (CHILI[r][c] != '.')
+                cv_pset(x + (int32_t)c, y + (int32_t)r, CHILI[r][c] == 'G' ? grn : red);
+}
+UI_SMALL static void vary_spice_meter(const track_t *t)
+{
+    uint32_t sp = (uint32_t)t->p[P_SPICE], lit5 = sp * 10u / 127u, k;   /* in half chilis */
+    for (k = 0; k < 5u; k++) {
+        uint32_t lit = lit5 >= 2u * k + 2u ? 2u : lit5 == 2u * k + 1u ? 1u : 0u;
+        int32_t x = 4 + (int32_t)k * 15, y = 6;
+        if (lit && sp)                                /* the wiggle: faster and wider with the amount */
+            y += VSIN[(ui.frame * (2u + sp / 24u) + k * 13u) & 63u] * (int32_t)(1u + sp / 64u) / 64;
+        vary_chili(x, y, lit, sp > 100u);
+        if (lit == 2u && sp > 48u) {                  /* flames */
+            uint32_t f, nf = 1u + (sp - 48u) / 26u;
+            for (f = 0; f < nf; f++) {
+                uint32_t h = dir_hash(ui.frame / 2u * 7u + k, f);
+                int32_t fx = x + 2 + (int32_t)(h % 6u), fy = y - 1 - (int32_t)((h >> 8) % 4u);
+                cv_pset(fx, fy, (h >> 16) & 1u ? RGB(255, 210, 40) : RGB(255, 120, 30));
+                cv_pset(fx, fy - 1, RGB(255, 160, 30));
+            }
+        }
+    }
+}
+static uint32_t vary_pass_seen, vary_flash, vary_scroll;
+UI_SMALL static void vary_helix(const track_t *t)
+{
+    uint32_t mu = is_drum(t) ? 0u : (uint32_t)t->p[P_SMUT], x;
+    const int32_t x0 = 158, w = 78, cy = 13, amp = 8;
+    if (t->pass != vary_pass_seen) {                  /* a pass went by: it mutated */
+        vary_pass_seen = t->pass;
+        if (mu && song.playing)
+            vary_flash = 6u;
+    }
+    if (vary_flash)
+        vary_flash--;
+    vary_scroll += mu ? 1u + mu / 20u : 0u;
+    for (x = 0; x < (uint32_t)w; x++) {
+        uint32_t s = x + vary_scroll / 2u, a = (s * 3u) & 63u;
+        int32_t y1 = cy + VSIN[a] * amp / 64, y2 = cy - VSIN[a] * amp / 64;
+        uint16_t c1 = mu ? C_HI : C_DIM, c2 = mu ? C_GRAY : C_LINE;
+        if (s % 6u == 0u) {                           /* a rung: turned (mutated) with the odds MUTATE sets */
+            int turned = mu && (dir_hash(s / 6u, 0x6D75u) & 127u) < mu;
+            uint16_t rc = !mu ? C_LINE : vary_flash && turned ? C_WHITE : turned ? VC_MUT : C_DIM;
+            cv_line(x0 + (int32_t)x, y1, x0 + (int32_t)x, y2, rc);
+        }
+        if (VSIN[a] >= 0) {                           /* the strand in front last */
+            cv_pset(x0 + (int32_t)x, y2, c2);
+            cv_pset(x0 + (int32_t)x, y1, c1);
+        } else {
+            cv_pset(x0 + (int32_t)x, y1, c1);
+            cv_pset(x0 + (int32_t)x, y2, c2);
+        }
+    }
+}
+UI_SMALL static void vary_roll(track_t *t)
+{
+    const int32_t X0 = 2, W = 236, Y0 = 30, H = 52;
+    uint32_t len = trk_len(t), play = song.playing ? t->seq_idx % NSTEP : 0xFFFFu;
+    uint32_t page = (play == 0xFFFFu ? 0u : play / 16u), first = page * 16u, n = len - first < 16u ? len - first : 16u, i, j;
+    int32_t cw = W / 16, lo = 127, hi = 0;
+    uint16_t tc = C_HI, tm = C_GRAY;
+    if (first >= len)
+        first = 0, n = len < 16u ? len : 16u;
+    if (n * 2u <= 16u)
+        cw = W / (int32_t)n > 28 ? 28 : W / (int32_t)n;
+    cv_rect(X0, Y0 - 2, W, 1, C_LINE);
+    cv_rect(X0, Y0 + H + 1, W, 1, C_LINE);
+    if (is_drum(t)) {                                 /* a row per sound that plays on this page */
+        uint32_t used = 0, rows = 0, row[DRUM_LANES], l;
+        int32_t rh;
+        for (i = 0; i < n; i++)
+            used |= dstep_mask(&t->dstep[first + i]);
+        for (l = 0; l < DRUM_LANES; l++)
+            if ((used >> l) & 1u)
+                row[l] = rows++;
+        if (!rows)
+            return;
+        rh = H / (int32_t)rows > 12 ? 12 : H / (int32_t)rows;
+        for (i = 0; i < n; i++) {
+            const dstep_t *s = &t->dstep[first + i];
+            dstep_t v;
+            int32_t cx = X0 + (int32_t)i * cw + cw / 2;
+            if (!vary_dbuild(t, first + i, t->pass, &v))
+                v = *s;
+            for (l = 0; l < DRUM_LANES; l++) {
+                int32_t cy = Y0 + (int32_t)row[l] * rh + rh / 2, sz;
+                uint32_t on0 = (dstep_mask(s) >> l) & 1u, on1 = (dstep_mask(&v) >> l) & 1u, lv;
+                if (!on0)
+                    continue;
+                if (!on1) {                           /* SPICE skips it */
+                    cv_line(cx - 2, cy - 2, cx + 2, cy + 2, VC_SPICE);
+                    cv_line(cx - 2, cy + 2, cx + 2, cy - 2, VC_SPICE);
+                    cv_line(cx - 1, cy - 2, cx + 3, cy + 2, VC_SPICE);   /* (2 px: it reads at this size) */
+                    cv_line(cx - 1, cy + 2, cx + 3, cy - 2, VC_SPICE);
+                    continue;
+                }
+                lv = dstep_lvl(&v, l);
+                sz = lv == LV_GHOST ? 2 : lv == LV_SOFT ? 3 : lv == LV_HARD ? 6 : 4;
+                if (sz > rh - 2)
+                    sz = rh - 2 < 2 ? 2 : rh - 2;
+                cv_rect(cx - sz / 2, cy - sz / 2, sz, sz, dstep_lvl(s, l) != lv ? VC_SPICE : tc);
+            }
+        }
+    } else {
+        int32_t span;
+        for (i = 0; i < n; i++) {                     /* the pitch range: stored and as played, an octave at least */
+            const step_t *s = &t->step[first + i];
+            step_t v;
+            uint32_t g;
+            if (s->time != ST_NOTE)
+                continue;
+            if (!vary_build(t, first + i, t->pass, &v, &g))
+                v = *s;
+            for (j = 0; j < s->n; j++) {
+                lo = s->note[j] < lo ? s->note[j] : lo, hi = s->note[j] > hi ? s->note[j] : hi;
+                if (v.time == ST_NOTE)
+                    lo = v.note[j] < lo ? v.note[j] : lo, hi = v.note[j] > hi ? v.note[j] : hi;
+            }
+        }
+        if (hi < lo)
+            return;
+        if (hi - lo < 12) {
+            int32_t m = (hi + lo) / 2;
+            lo = m - 6, hi = m + 6;
+        }
+        span = hi - lo;
+        for (i = 0; i < n; i++) {
+            const step_t *s = &t->step[first + i];
+            step_t v;
+            uint32_t g, tr = trk_index(t);
+            int32_t x = X0 + (int32_t)i * cw + 1, dw;
+            if (s->time != ST_NOTE)
+                continue;
+            if (!vary_build(t, first + i, t->pass, &v, &g))
+                v = *s, g = 128u;
+            dw = (cw - 2) * (int32_t)g / 128;
+            dw = dw < 2 ? 2 : dw > cw - 1 ? cw - 1 : dw;
+            for (j = 0; j < s->n; j++) {             /* the stored note, dim */
+                int32_t y = Y0 + H - 2 - (s->note[j] - lo) * (H - 3) / span;
+                cv_rect(x, y, cw - 2, 2, C_DIM);
+            }
+            if (v.time != ST_NOTE) {                  /* SPICE skips the step */
+                int32_t y = Y0 + H - 2 - (s->note[0] - lo) * (H - 3) / span;
+                cv_line(x + 1, y - 3, x + cw - 4, y + 3, VC_SPICE);
+                cv_line(x + 1, y + 3, x + cw - 4, y - 3, VC_SPICE);
+                cv_line(x + 2, y - 3, x + cw - 3, y + 3, VC_SPICE);
+                cv_line(x + 2, y + 3, x + cw - 3, y - 3, VC_SPICE);
+                continue;
+            }
+            for (j = 0; j < v.n; j++) {
+                uint32_t m = s->note[j];
+                int32_t y0 = Y0 + H - 2 - (s->note[j] - lo) * (H - 3) / span, y1 = Y0 + H - 2 - (v.note[j] - lo) * (H - 3) / span;
+                uint16_t c;
+                if (tr < NPART && mut_live[tr] && t->p[P_SMUT] && mut_base[tr][(first + i) % NSTEP][j] == s->note[j])
+                    m = mut_note[tr][(first + i) % NSTEP][j];
+                c = v.note[j] != m ? VC_SPICE : m != s->note[j] ? VC_MUT : (step_vel(&v, j) < 64u ? tm : tc);
+                if (y1 != y0)
+                    cv_line(x + dw / 2, y0, x + dw / 2, y1, c == VC_MUT ? RGB(40, 180, 96) : RGB(200, 40, 34));
+                cv_rect(x, y1 - 1, dw, 3, c);
+            }
+        }
+    }
+    if (play != 0xFFFFu && play >= first && play < first + n) {   /* the playhead */
+        int32_t px = X0 + (int32_t)(play - first) * cw + cw / 2;
+        cv_rect(px - 3, Y0 + H + 3, 7, 2, C_WHITE);
+    }
+}
+UI_SMALL static void graph_vary(track_t *t)
+{
+    vary_spice_meter(t);
+    vary_helix(t);
+    vary_roll(t);
+    cv_text(4, 88, &FONT_S, "F3 DICE", C_GRAY);
+    cv_text(236 - text_w(&FONT_S, "F#3 LOCK"), 88, &FONT_S, "F#3 LOCK", C_GRAY);
+}
+
 UI_SMALL static void draw_graph(void)
 {
     const page_t *pg = cur_page();
@@ -782,12 +985,9 @@ UI_SMALL static void draw_graph(void)
         case GR_SLCR:
             graph_slicer(t, c);
             break;
-        case GR_VARY: {                              /* fm1: the two keys this page takes */
-            static const char *const L[2] = {"F3  DICE", "F#3  LOCK"};
-            cv_text((240 - text_w(&FONT_S, L[0])) / 2, 26, &FONT_S, L[0], C_HI);
-            cv_text((240 - text_w(&FONT_S, L[1])) / 2, 52, &FONT_S, L[1], C_HI);
+        case GR_VARY:                                /* fm1: chilis, helix, the pattern as it plays */
+            graph_vary(TSEL);
             break;
-        }
         case GR_BROWSE:
             cv_oy = 0;
             graph_browse();
