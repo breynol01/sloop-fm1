@@ -2944,7 +2944,7 @@ function makeMockDevice(opt = {}) {
     E("TRIG", ["NOTE", "FREE"], 0), E("POL", ["BI", "UNI"], 0),
     /* fm1: SEQ > VARY (P_SDIR .. P_SMUT, just before P_E0) */
     E("DIR", ["FWD", "BWD", "PING", "PING+", "RND", "SHUF", "WALK"], 0),
-    D("SPICE", F.PCT, 0, 127, 0), D("CHNCE", F.PCT, 0, 127, 0), D("MUTAT", F.PCT, 0, 127, 0),
+    D("SPICE", F.PCT, 0, 127, 0), D("CHNCE", F.PCT, 0, 127, 127), D("MUTAT", F.PCT, 0, 127, 0),
   ];
   const GP = [
     D("BPM", F.BPM, 40, 240, 90), D("SWING", F.SWING, 0, 100, 0), E("CLICK", ["OFF", "REC", "ON"], 0), D("TUNE", F.INT, -50, 50, 0),

@@ -507,6 +507,10 @@ UI_SMALL static void edit_param(uint32_t slot, int32_t steps)
         step_edit(slot, steps);
         return;
     }
+    if (pg->scope == SC_TRACK && id == P_SMUT && is_drum(TSEL)) {   /* fm1: no notes to mutate */
+        ui_message("MUTATE: NO EFFECT");
+        return;
+    }
     if (pg->scope == SC_TRK) {
         tracks_edit(slot, steps);
         return;
@@ -908,6 +912,17 @@ UI_SMALL static int layers_input(uint32_t note_edges, uint32_t *pressed, uint32_
             if ((e >> 8) == KB_GRID) {                    /* the DRUMS grid page: a step key */
                 if (((e >> 7) & 1u) && grid_keys_on())
                     grid_key(e & 31u);
+            } else if ((e >> 8) == KB_VARY) {             /* fm1: SEQ > VARY: F3 DICE, F#3 LOCK */
+                if ((e >> 7) & 1u) {
+                    if (!(e & 31u)) {
+                        vary_dice(TSEL);
+                        ui_message("DICE: A NEW VARIATION");
+                    } else {
+                        vary_lock(TSEL);
+                        ui_message("LOCKED: EDIT+OCT- UNDO");
+                    }
+                    ui.force = 1;
+                }
             } else if (!((e >> 7) & 1u)) {
                 layer_key(e >> 8, e & 31u, 0);
             }
@@ -1132,6 +1147,7 @@ UI_SMALL static void ui_input(void)
         }
     }
     kb_grid = (uint8_t)grid_keys_on();                  /* (seq.c: the keys are the grid's steps) */
+    kb_vary = (uint8_t)(!ui.home && !ui.menu && !ui.sheet && cur_page()->graph == GR_VARY);   /* (fm1: DICE, LOCK) */
     if (ui.menu) {                                      /* HOME / REC taps do nothing here */
         punch.hold = 0;
         thr_req = 0;

@@ -782,6 +782,12 @@ UI_SMALL static void draw_graph(void)
         case GR_SLCR:
             graph_slicer(t, c);
             break;
+        case GR_VARY: {                              /* fm1: the two keys this page takes */
+            static const char *const L[2] = {"F3  DICE", "F#3  LOCK"};
+            cv_text((240 - text_w(&FONT_S, L[0])) / 2, 26, &FONT_S, L[0], C_HI);
+            cv_text((240 - text_w(&FONT_S, L[1])) / 2, 52, &FONT_S, L[1], C_HI);
+            break;
+        }
         case GR_BROWSE:
             cv_oy = 0;
             graph_browse();
@@ -1012,6 +1018,10 @@ UI_SMALL static void draw_columns(void)
         }
         if (!d || !d->label || d->label[0] == '-') {
             draw_column(c, "", "", "", C_HI, -1, ICON_AUTO);
+            continue;
+        }
+        if (cur_page()->scope == SC_TRACK && cur_page()->id[c] == P_SMUT && is_drum(TSEL)) {   /* fm1: greyed */
+            draw_column(c, d->label, "--", "", C_DIM, -1, ICON_AUTO);
             continue;
         }
         if (cur_page()->id[c] == G_INFO && cur_page()->scope == SC_GLOBAL && !usb.config) {   /* not connected: the

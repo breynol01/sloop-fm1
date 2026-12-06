@@ -142,8 +142,8 @@ static const param_desc_t TP[P_COUNT] = {
     [P_LTRIG] = PE("TRIG", N_LTRIG, 0),
     [P_LPOL] = PE("POL", N_LPOL, 0),
     [P_SDIR] = PE("DIR", N_SDIR, 0),              /* FWD = as before (seq.c seq_order) */
-    [P_SPICE] = PD("SPICE", F_PCT, 0, 127, 0),    /* (reserved: not on a page yet) */
-    [P_SCHANCE] = PD("CHNCE", F_PCT, 0, 127, 0),
+    [P_SPICE] = PD("SPICE", F_PCT, 0, 127, 0),    /* fm1: SEQ > VARY (seq.c vary_build) */
+    [P_SCHANCE] = PD("CHNCE", F_PCT, 0, 127, 127),
     [P_SMUT] = PD("MUTAT", F_PCT, 0, 127, 0),
 };
 /* a preset's extra parameters (preset_t.x) into p, each clamped to its range */
@@ -390,7 +390,7 @@ enum { FAM_HOME, FAM_ENV, FAM_LFO, FAM_FX, FAM_SCL, FAM_EDIT, FAM_GLO, FAM_SAVE,
        FAM_COUNT };
 enum { SC_TRACK, SC_GLOBAL, SC_ENGINE, SC_STEP, SC_TRK, SC_SONG, SC_DRUM };
 enum { GR_NONE, GR_ADSR, GR_LFO, GR_STEPS, GR_ARP, GR_SCALE, GR_FX, GR_ROLL, GR_BROWSE, GR_SLOTS, GR_USER, GR_TRK,
-       GR_SLCR, GR_INS };
+       GR_SLCR, GR_INS, GR_VARY };
 
 typedef struct {
     const char *title;
@@ -440,7 +440,7 @@ static const page_t PAGES[] = {
     {"ARP 2", FAM_ARP, SC_TRACK, GR_NONE, {P_ASWING, P_APROB, P_AHOLD, P_AORDER}},
     {"NOTES", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}},   /* (2.7.2: the NOTES editor; "STEP" before) */
     {"PATTERN", FAM_SEQ, SC_TRACK, GR_STEPS, {P_SLEN, P_SDIV, P_SSWING, P_SGATE}},
-    {"VARY", FAM_SEQ, SC_TRACK, GR_NONE, {0xFF, 0xFF, 0xFF, P_SDIR}},   /* fm1: K1 SPICE, K2 CHANCE, K3 MUTATE as they land */
+    {"VARY", FAM_SEQ, SC_TRACK, GR_VARY, {P_SPICE, P_SCHANCE, P_SMUT, P_SDIR}},   /* fm1: SPICE CHANCE MUTATE DIR */
     {"SONG", FAM_SEQ, SC_SONG, GR_NONE, {0xFF, 0xFF, 0xFF, 0xFF}},
     {"TRACKS", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}},   /* REC button; TRACK LEVEL LEN PAN */
     {"DRUMS", FAM_TRK, SC_DRUM, GR_NONE, {0xFF,0xFF,0xFF,0xFF}},
