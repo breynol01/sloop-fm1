@@ -172,10 +172,13 @@ static int32_t drum_usr_zone(uint32_t k, uint32_t ln)
     return -1;
 }
 
-/* the velocity of a level: as played (LV_NORM: vel), ghost, soft, hard */
+/* the velocity of a level: as played (LV_NORM: vel), ghost, soft, hard. fm1: ghost 19, soft 48 (SLOOP: 42, 72), so the
+ * levels are heard: against a normal step (96) about -14 and -6 dB on a voice whose level follows its velocity, where
+ * SLOOP's were -7 and -2.5 (drums: -5 and -0.5 on the kicks and snares). Measured on every preset and kit:
+ * tests/vel_probe.c */
 static uint32_t lvl_vel(uint32_t lvl, uint32_t vel)
 {
-    static const uint8_t V[4] = {0, 42, 72, 127};
+    static const uint8_t V[4] = {0, 19, 48, 127};
     return lvl & 3u ? V[lvl & 3u] : vel;
 }
 /* a MIDI velocity -> the level it records as (keys play 100: LV_NORM) */

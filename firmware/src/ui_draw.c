@@ -999,6 +999,7 @@ UI_SMALL static void draw_columns(void)
         else
             str_cpy(ln, "--", 8);
         draw_column(2, "LEN", ln, on ? "STEP" : "", on ? VAL(2u) : C_DIM, -1, ICON_AUTO);
+        on = on && lvl_heard(TSEL);                      /* (fm1: greyed out where the sound ignores it) */
         draw_column(3, "FORCE", on ? FORCE_N[note_force(st, k)] : "--", "", on ? VAL(3u) : C_DIM, -1, ICON_AUTO);
         return;
     }

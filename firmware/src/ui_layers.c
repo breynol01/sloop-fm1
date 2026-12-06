@@ -225,6 +225,10 @@ UI_SMALL static void steps_held_edit(uint32_t knob, int32_t s)
             step_t *st = &t->step[idx];
             if (!step_on(st))
                 continue;
+            if (knob == 1u && !lvl_heard(t)) {            /* fm1: a sound that ignores velocity (FM6, no KVS) */
+                ui_message("VEL: NO EFFECT");
+                continue;
+            }
             if (knob == 1u) {                             /* VEL (2.6): the step's velocity, 1..127; every note */
                 int32_t v = clamp((int32_t)step_vel_shown(st) + sv, 1, 127);   /* at it (NORM) */
                 st->vel = (uint8_t)v;
@@ -874,7 +878,7 @@ UI_SMALL static void layer_screen_draw(void)
             str_cpy(v[1], "-  +", 8);
             if (!is_drum(t)) {                          /* (2.6) the first held step's velocity */
                 const step_t *st = &t->step[idx];
-                if (step_on(st)) {
+                if (step_on(st) && lvl_heard(t)) {      /* (fm1: "--" where the sound ignores it) */
                     fmt_int(v[1], (int32_t)step_vel_shown(st));
                     ratio[1] = (int32_t)step_vel_shown(st) * 1000 / 127;
                 } else {

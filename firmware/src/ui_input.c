@@ -450,7 +450,9 @@ UI_SMALL static void step_edit(uint32_t slot, int32_t steps)
         }
         break;
     default:                                              /* FORCE: GHOST SOFT NORM HARD, ACC (the step's accent) */
-        if (step_on(st)) {
+        if (step_on(st) && !lvl_heard(t)) {             /* fm1: a sound that ignores it (FM6, no velocity) */
+            ui_message("FORCE: NO EFFECT");
+        } else if (step_on(st)) {
             note_mark();
             note_force_set(st, k, (uint32_t)clamp((int32_t)note_force(st, k) + (steps > 0 ? 1 : -1), 0, 4));
         }
