@@ -916,6 +916,8 @@ UI_SMALL static int layers_input(uint32_t note_edges, uint32_t *pressed, uint32_
                 if ((e >> 7) & 1u) {
                     if (!(e & 31u)) {
                         vary_dice(TSEL);
+                        vary_dice_t = VARY_DICE_T;    /* (the dice tumble, ui_draw.c) */
+                        vary_dice_face = (uint8_t)(vary_seed[song.sel % NTRK] % 6u);
                         ui_message("DICE: A NEW VARIATION");
                     } else {
                         vary_lock(TSEL);
